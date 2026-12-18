@@ -1,0 +1,16 @@
+# Local planning notes
+sprint-build-plan-python-code-graph-mcp-server.md
+
+# Runtime graph databases
+.pyndex.db
+.pyndex.db-*
+.pywire.db
+.pywire.db-*
+
+# Python / OS / Editor artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.DS_Store
