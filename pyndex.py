@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """pyndex: Zero-dependency Python code graph & MCP stdio server."""
 
+import argparse
 import ast
+import json
 import os
 import sqlite3
 import sys
@@ -236,19 +238,83 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     return conn
 
 
+def query_map(conn: sqlite3.Connection, top: int | None = None) -> dict:
+    """Return an architectural skeleton grouped by file, ranked by symbol graph degree."""
+    files = [dict(r) for r in conn.execute("SELECT path, module, status FROM files ORDER BY path")]
+    rows = conn.execute(
+        """
+        SELECT s.id, s.file, s.qualname, s.name, s.kind, s.sig, s.doc, s.start_line, s.end_line,
+               (SELECT COUNT(*) FROM edges e WHERE e.src_id = s.id OR e.dst_id = s.id) AS degree
+        FROM symbols s
+        ORDER BY degree DESC, s.file, s.start_line
+        """
+    ).fetchall()
+    selected = [dict(r) for r in (rows[:top] if top is not None and top > 0 else rows)]
+    by_file: dict[str, list[dict]] = {}
+    for sym in selected:
+        by_file.setdefault(sym["file"], []).append(sym)
+    for syms in by_file.values():
+        syms.sort(key=lambda s: s["start_line"])
+    return {"files": files, "symbols_by_file": by_file, "total_symbols": len(rows)}
+
+
+def format_map(data: dict) -> str:
+    """Render the repository map as a compact human-readable skeleton."""
+    lines: list[str] = []
+    by_file = data["symbols_by_file"]
+    for f in data["files"]:
+        path = f["path"]
+        syms = by_file.get(path, [])
+        if f["status"] != "ok":
+            lines.append(f"{path}  [ERROR: {f['status']}]")
+            continue
+        if not syms:
+            continue
+        lines.append(f"{path} ({len(syms)} symbols)")
+        for s in syms:
+            doc = f"  # {s['doc']}" if s["doc"] else ""
+            lines.append(
+                f"  L{s['start_line']}-{s['end_line']} [{s['kind']}] {s['name']}{s['sig']}"
+                f" (deg={s['degree']}){doc}"
+            )
+    if not lines:
+        return "No Python symbols found."
+    return "\n".join(lines)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    """Build the CLI argument parser."""
+    parser = argparse.ArgumentParser(prog="pyndex", description="Python code graph & MCP server")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    p_map = sub.add_parser("map", help="Show architectural skeleton ranked by graph degree")
+    p_map.add_argument("dir", nargs="?", default=".", help="Target repository directory")
+    p_map.add_argument("--top", type=int, default=None, help="Limit to top N symbols by degree")
+    p_map.add_argument("--json", action="store_true", help="Output JSON")
+    return parser
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Temporary smoke entrypoint: sync target directory and print index counts."""
-    args = argv if argv is not None else sys.argv[1:]
-    root = Path(args[0] if args else ".").resolve()
+    """CLI entrypoint."""
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    root = Path(args.dir).resolve()
     if not root.is_dir():
         print(f"Error: not a directory: {root}", file=sys.stderr)
         return 1
+
     conn = sync_repo(root)
-    files_cnt = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-    syms_cnt = conn.execute("SELECT COUNT(*) FROM symbols").fetchone()[0]
-    edges_cnt = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
-    print(f"Synced {root.name}: {files_cnt} files, {syms_cnt} symbols, {edges_cnt} edges")
-    return 0
+    try:
+        if args.command == "map":
+            data = query_map(conn, top=args.top)
+            if args.json:
+                print(json.dumps(data, indent=2))
+            else:
+                print(format_map(data))
+            return 0
+    finally:
+        conn.close()
+    return 1
 
 
 if __name__ == "__main__":
