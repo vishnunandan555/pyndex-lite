@@ -200,7 +200,7 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
             code, _ = run_cli("read", "nonexistent", "--dir", tmp)
             self.assertEqual(code, 1)
 
-    def test_impact_cycles_depth_and_exact_only(self) -> None:
+    def test_impact_cycles_and_depth(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "cycles.py").write_text(
@@ -217,12 +217,6 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
             self.assertEqual(impacted["cycles.b"], "exact")
             self.assertEqual(impacted["cycles.c"], "exact")
             self.assertEqual(impacted["cycles.dyn"], "candidate")
-
-            # --exact-only filters out candidate path
-            code, out = run_cli("impact", "cycles.a", "--dir", tmp, "--exact-only", "--json")
-            self.assertEqual(code, 0)
-            exact_names = {item["qualname"] for item in json.loads(out)["impacted"]}
-            self.assertNotIn("cycles.dyn", exact_names)
 
     def test_candidate_fanout_avoids_self_loop(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -261,16 +255,11 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
             finally:
                 os.chmod(root, 0o755)
 
-    def test_overload_stubs_skipped_and_super_resolved(self) -> None:
+    def test_super_resolved(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             (root / "app.py").write_text(
-                "import typing\nfrom typing import overload\n\n"
                 "class Base:\n"
-                "    @typing.overload\n"
-                "    def invoke(self, x: int) -> int: ...\n"
-                "    @overload\n"
-                "    def invoke(self, x: str) -> str: ...\n"
                 "    def invoke(self, x):\n"
                 "        return x\n\n"
                 "class Child(Base):\n"
@@ -278,31 +267,15 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
                 "        return super().invoke(x)\n",
                 encoding="utf-8",
             )
-            # Base.invoke is unambiguous and directly readable
             code, out = run_cli("read", "Base.invoke", "--dir", tmp, "--json")
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(out)["symbol"]["start_line"], 9)
+            self.assertEqual(json.loads(out)["symbol"]["start_line"], 2)
 
             # Child.invoke -> Base.invoke via super() is [exact], not self-loop
-            code, out = run_cli("impact", "Base.invoke", "--dir", tmp, "--exact-only", "--json")
+            code, out = run_cli("impact", "Base.invoke", "--dir", tmp, "--json")
             self.assertEqual(code, 0)
             impacted = [i["qualname"] for i in json.loads(out)["impacted"]]
             self.assertEqual(impacted, ["app.Child.invoke"])
-
-    def test_large_class_read_returns_compact_outline(self) -> None:
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            padding = "\n".join(f"        x_{i} = {i}" for i in range(65))
-            (root / "big.py").write_text(
-                f"class Big:\n    def m1(self):\n{padding}\n        return 1\n",
-                encoding="utf-8",
-            )
-            code, out = run_cli("read", "Big", "--dir", tmp, "--json")
-            self.assertEqual(code, 0)
-            src = json.loads(out)["source"]
-            self.assertIn("read Class.method", src)
-            self.assertIn("[method] m1(self)", src)
-            self.assertLess(len(src.splitlines()), 30)
 
     def test_hostile_files_unicode_spaces_and_broken_symlink(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -335,6 +308,44 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
 class TestMCPServer(unittest.TestCase):
     """Live subprocess tests for the MCP 2026-07-28 stdio server."""
 
+    def test_reexport_and_nested_call(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "pkg"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("from .impl import helper\n", encoding="utf-8")
+            (pkg / "impl.py").write_text("def helper():\n    return 1\n", encoding="utf-8")
+            (root / "app.py").write_text(
+                "from pkg import helper\n\n"
+                "def outer():\n"
+                "    def inner():\n"
+                "        return helper()\n"
+                "    return inner()\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("read", "pkg.impl.helper", "--dir", tmp, "--neighbors", "--json")
+            self.assertEqual(code, 0)
+            callers = [(c["qualname"], c["confidence"]) for c in json.loads(out)["callers"]]
+            self.assertIn(("app.outer.inner", "exact"), callers)
+
+            code, out = run_cli("read", "app.outer.inner", "--dir", tmp, "--neighbors", "--json")
+            self.assertEqual(code, 0)
+            callers = [(c["qualname"], c["confidence"]) for c in json.loads(out)["callers"]]
+            self.assertIn(("app.outer", "exact"), callers)
+
+    def test_corrupt_db_fallback_and_missing_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("def ok():\n    return 1\n", encoding="utf-8")
+            (root / ".pyndex.db").write_bytes(b"corrupt sqlite header bytes")
+            code, out = run_cli("map", tmp, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["total_symbols"], 1)
+
+            with self.assertRaises(SystemExit) as ctx:
+                run_cli("map", str(root / "missing_dir"))
+            self.assertEqual(ctx.exception.code, 2)
+
     def test_mcp_protocol_lifecycle_and_errors(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -351,6 +362,7 @@ class TestMCPServer(unittest.TestCase):
             )
             try:
                 requests = [
+                    json.dumps({"jsonrpc": "2.0", "id": 0, "method": "initialize"}),
                     json.dumps({"jsonrpc": "2.0", "id": 1, "method": "server/discover"}),
                     json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
                     json.dumps({
@@ -365,16 +377,28 @@ class TestMCPServer(unittest.TestCase):
                         "method": "tools/call",
                         "params": {"name": "repo_read", "arguments": {"symbol": "missing_sym"}},
                     }),
+                    json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 5,
+                        "method": "tools/call",
+                        "params": {"name": "repo_impact", "arguments": {"symbol": "leaf", "depth": "bad"}},
+                    }),
                     "{bad json",
-                    json.dumps({"jsonrpc": "2.0", "id": 5, "method": "unknown/method"}),
+                    json.dumps({"jsonrpc": "2.0", "id": 6, "method": "unknown/method"}),
                 ]
                 out, err = proc.communicate("\n".join(requests) + "\n", timeout=5)
                 self.assertEqual(proc.returncode, 0, msg=err)
                 resps = [json.loads(line) for line in out.strip().splitlines()]
-                self.assertEqual(len(resps), 6)
+                self.assertEqual(len(resps), 8)
+
+                # 0. initialize
+                init = resps[0]["result"]
+                self.assertEqual(init["protocolVersion"], "2025-11-25")
+                self.assertEqual(init["capabilities"], {"tools": {}})
+                self.assertEqual(init["serverInfo"]["name"], "pyndex")
 
                 # 1. server/discover
-                d = resps[0]["result"]
+                d = resps[1]["result"]
                 self.assertEqual(d["resultType"], "complete")
                 self.assertEqual(d["supportedVersions"], ["2026-07-28"])
                 self.assertEqual(d["ttlMs"], 0)
@@ -382,22 +406,22 @@ class TestMCPServer(unittest.TestCase):
                 self.assertIn("io.modelcontextprotocol/serverInfo", d["_meta"])
 
                 # 2. tools/list
-                tl = resps[1]["result"]
+                tl = resps[2]["result"]
                 tool_names = {t["name"] for t in tl["tools"]}
                 self.assertEqual(tool_names, {"repo_map", "repo_read", "repo_impact"})
 
                 # 3. tools/call valid
-                tc = resps[2]["result"]
+                tc = resps[3]["result"]
                 self.assertEqual(tc["resultType"], "complete")
                 self.assertEqual(tc["structuredContent"]["impacted"][0]["qualname"], "svc.entry")
 
-                # 4. tools/call tool error
-                te = resps[3]["result"]
-                self.assertTrue(te["isError"])
+                # 4. tools/call tool error & 5. bad MCP args caught as isError
+                self.assertTrue(resps[4]["result"]["isError"])
+                self.assertTrue(resps[5]["result"]["isError"])
 
-                # 5. Parse error -32700 & 6. Method not found -32601
-                self.assertEqual(resps[4]["error"]["code"], -32700)
-                self.assertEqual(resps[5]["error"]["code"], -32601)
+                # 6. Parse error -32700 & 7. Method not found -32601
+                self.assertEqual(resps[6]["error"]["code"], -32700)
+                self.assertEqual(resps[7]["error"]["code"], -32601)
             finally:
                 proc.kill()
                 proc.wait()

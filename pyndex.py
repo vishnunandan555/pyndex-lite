@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """pyndex: Zero-dependency Python code graph & MCP 2026-07-28 stdio server."""
 
+from __future__ import annotations
+
 import argparse, ast, hashlib, json, os, sqlite3, sys, tempfile
 from pathlib import Path
 
@@ -51,10 +53,6 @@ def extract_file(path: Path, module: str, is_init: bool) -> tuple[str, list[tupl
         for stmt in stmts:
             if isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
                 is_cls = isinstance(stmt, ast.ClassDef)
-                # Skip @typing.overload stubs so they never shadow real implementations.
-                if not is_cls and any(getattr(d, "id", getattr(d, "attr", "")) == "overload"
-                                      for d in stmt.decorator_list):
-                    continue
                 qual = ".".join([*scope, stmt.name]) if scope else stmt.name
                 kind = "class" if is_cls else (
                     ("async_" if isinstance(stmt, ast.AsyncFunctionDef) else "") + ("method" if in_class else "func"))
@@ -62,8 +60,7 @@ def extract_file(path: Path, module: str, is_init: bool) -> tuple[str, list[tupl
                     edges.extend((qual, bn, "inherits", stmt.lineno) for b in stmt.bases if (bn := call_name(b)))
                 sig = (f"({', '.join(ast.unparse(b) for b in stmt.bases)})" if stmt.bases else "") if is_cls else (
                     f"({ast.unparse(stmt.args)})" + (f" -> {ast.unparse(stmt.returns)}" if stmt.returns else ""))
-                doc = next((ln.strip() for ln in (ast.get_docstring(stmt) or "").splitlines() if ln.strip()), "")
-                symbols.append((qual, stmt.name, kind, sig, doc, stmt.lineno, stmt.end_lineno or stmt.lineno))
+                symbols.append((qual, stmt.name, kind, sig, "", stmt.lineno, stmt.end_lineno or stmt.lineno))
                 visit(stmt.body, [*scope, stmt.name], is_cls, None if is_cls else qual)
             elif owner:
                 edges.extend((owner, tgt, "calls", n.lineno)
@@ -84,6 +81,7 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
         by_name.setdefault(row["name"], []).append(row["id"])
     file_meta = {r["path"]: (r["module"], json.loads(r["imports"] or "{}"))
                  for r in conn.execute("SELECT path,module,imports FROM files")}
+    mod_imports = {m: imps for m, imps in file_meta.values()}
 
     def resolve_one(src_id: int, dst: str, kind: str) -> tuple[list[int], str]:
         src_file, src_qual, src_kind = info[src_id]
@@ -100,12 +98,14 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
                         return [by_qual[parent_meth]], "exact"
                     queue.extend(parents.get(pid, []))
             return [], "external"
-        for i in range(len(parts := src_qual.split(".")) - 1, 0, -1):
+        for i in range(len(parts := src_qual.split(".")), 0, -1):
             if (cand := ".".join(parts[:i]) + "." + dst) in by_qual:
                 return [by_qual[cand]], "exact"
         head, *rest = dst.split(".", 1)
         if head in imports:
             full = imports[head] + (f".{rest[0]}" if rest else "")
+            if full not in by_qual and "." in full and (m := full.rsplit(".", 1))[0] in mod_imports:
+                full = mod_imports[m[0]].get(m[1], full)
             return ([by_qual[full]], "exact") if full in by_qual else ([], "external")
         if (same_mod := f"{mod}.{dst}" if mod else dst) in by_qual:
             return [by_qual[same_mod]], "exact"
@@ -134,7 +134,7 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     try:
         conn = sqlite3.connect(root / ".pyndex.db")
         conn.executescript(SCHEMA)
-    except sqlite3.OperationalError:
+    except sqlite3.DatabaseError:
         conn = sqlite3.connect(Path(tempfile.gettempdir()) /
                                f"pyndex_{hashlib.sha1(str(root).encode()).hexdigest()[:12]}.db")
         conn.executescript(SCHEMA)
@@ -204,15 +204,7 @@ def query_read(conn: sqlite3.Connection, root: Path, symbol: str, neighbors: boo
     if err:
         return err
     lines = (root / sym["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
-    if sym["kind"] == "class" and sym["end_line"] - sym["start_line"] > 60:
-        kids = conn.execute("SELECT start_line,end_line,kind,name,sig FROM symbols WHERE qualname LIKE ? "
-                            "ORDER BY start_line", (f"{sym['qualname']}.%",)).fetchall()
-        source = "\n".join([*lines[sym["start_line"] - 1 : min(sym["end_line"], sym["start_line"] + 19)],
-                            f"  # ... ({sym['end_line']-sym['start_line']+1} lines; read Class.method)",
-                            *(f"  L{k['start_line']}-{k['end_line']} [{k['kind']}] {k['name']}{k['sig']}"
-                              for k in kids)])
-    else:
-        source = "\n".join(lines[sym["start_line"] - 1 : sym["end_line"]])
+    source = "\n".join(lines[sym["start_line"] - 1 : sym["end_line"]])
     res: dict = {"symbol": sym, "source": source}
     if neighbors:
         res["callers"] = [dict(r) for r in conn.execute("SELECT s.qualname,s.file,e.line,e.kind,e.confidence FROM "
@@ -224,22 +216,21 @@ def query_read(conn: sqlite3.Connection, root: Path, symbol: str, neighbors: boo
     return res
 
 
-def query_impact(conn: sqlite3.Connection, symbol: str, depth: int = 3, exact_only: bool = False) -> dict:
+def query_impact(conn: sqlite3.Connection, symbol: str, depth: int = 3) -> dict:
     """Compute cycle-safe multi-hop upstream blast radius for a symbol."""
     sym, err = resolve_symbol(conn, symbol)
     if err:
         return err
-    exact_sql = "AND e.confidence='exact'" if exact_only else ""
     # Track comma-delimited visited IDs so direct and mutual cycles terminate safely.
     rows = conn.execute(
         f"WITH RECURSIVE c(n,d,cf,vl,v) AS (SELECT e.src_id,1,e.confidence,e.line,','||?||','||e.src_id||',' FROM "
-        f"edges e WHERE e.dst_id=? {exact_sql} UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR "
+        f"edges e WHERE e.dst_id=? UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR "
         f"e.confidence='candidate' THEN 'candidate' ELSE 'exact' END,e.line,c.v||e.src_id||',' FROM edges e JOIN c ON "
-        f"e.dst_id=c.n WHERE c.d<? {exact_sql} AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,"
+        f"e.dst_id=c.n WHERE c.d<? AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,"
         f"s.start_line,MIN(c.d) AS depth,c.vl AS via_line,CASE WHEN MIN(CASE WHEN c.cf='exact' THEN 0 ELSE 1 END)=0 "
         f"THEN 'exact' ELSE 'candidate' END AS confidence FROM c JOIN symbols s ON s.id=c.n GROUP BY s.id ORDER BY "
         f"depth,s.file,s.start_line", (sym["id"], sym["id"], depth)).fetchall()
-    return {"root": sym, "depth": depth, "exact_only": exact_only, "impacted": [dict(r) for r in rows]}
+    return {"root": sym, "depth": depth, "impacted": [dict(r) for r in rows]}
 
 
 def format_output(cmd: str, data: dict) -> str:
@@ -251,7 +242,7 @@ def format_output(cmd: str, data: dict) -> str:
         lines = [f"{f['path']}  [ERROR: {f['status']}]" if f["status"] != "ok" else "\n".join([
             f"{f['path']} ({len(syms)} symbols)", *(
                 f"  L{s['start_line']}-{s['end_line']} [{s['kind']}] {s['name']}{s['sig']} (deg={s['degree']})"
-                + (f"  # {s['doc']}" if s["doc"] else "") for s in syms)])
+                for s in syms)])
             for f in data["files"] if f["status"] != "ok" or (syms := data["symbols_by_file"].get(f["path"]))]
         return "\n".join(lines) or "No Python symbols found."
     if cmd == "read":
@@ -275,7 +266,7 @@ def run_query(cmd: str, root: Path, opts: dict) -> tuple[dict, str]:
     try:
         data = (query_map(conn, opts.get("top")) if cmd == "map" else
                 query_read(conn, root, opts["symbol"], bool(opts.get("neighbors"))) if cmd == "read" else
-                query_impact(conn, opts["symbol"], int(opts.get("depth") or 3), bool(opts.get("exact_only"))))
+                query_impact(conn, opts["symbol"], int(opts.get("depth") or 3)))
         return data, format_output(cmd, data)
     finally:
         conn.close()
@@ -287,8 +278,7 @@ MCP_TOOLS = [
     for n, d, p, req in [
         ("map", "Repo skeleton.", {"top": {"type": "integer", "minimum": 1}}, False),
         ("read", "Read symbol.", {"symbol": {"type": "string"}, "neighbors": {"type": "boolean"}}, True),
-        ("impact", "Blast radius.", {"symbol": {"type": "string"}, "depth": {"type": "integer", "minimum": 1},
-                                     "exact_only": {"type": "boolean"}}, True)]]
+        ("impact", "Blast radius.", {"symbol": {"type": "string"}, "depth": {"type": "integer", "minimum": 1}}, True)]]
 
 
 def run_mcp(root: Path) -> int:
@@ -310,6 +300,9 @@ def run_mcp(root: Path) -> int:
         rid, method, params = req["id"], req.get("method"), req.get("params") or {}
         if not isinstance(params, dict):
             reply(rid, err=(-32602, "Invalid params"))
+        elif method == "initialize":
+            reply(rid, {"protocolVersion": "2025-11-25", "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "pyndex", "version": "1.0.0"}})
         elif method in ("server/discover", "tools/list"):
             ex = ({"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}, "_meta": {
                 "io.modelcontextprotocol/serverInfo": {"name": "pyndex", "version": "1.0.0"}}}
@@ -322,9 +315,13 @@ def run_mcp(root: Path) -> int:
                     cmd in ("read", "impact") and not isinstance(args.get("symbol"), str)):
                 reply(rid, err=(-32602, "Invalid tool or params"))
             else:
-                data, text = run_query(cmd, root, args)
-                reply(rid, {"resultType": "complete", "content": [{"type": "text", "text": text}],
-                            **({"isError": True} if "error" in data else {"structuredContent": data})})
+                try:
+                    data, text = run_query(cmd, root, args)
+                    reply(rid, {"resultType": "complete", "content": [{"type": "text", "text": text}],
+                                **({"isError": True} if "error" in data else {"structuredContent": data})})
+                except Exception as exc:
+                    reply(rid, {"resultType": "complete", "isError": True,
+                                "content": [{"type": "text", "text": str(exc)}]})
         else:
             reply(rid, err=(-32601, f"Method not found: {method}"))
     return 0
@@ -337,8 +334,7 @@ def main(argv: list[str] | None = None) -> int:
     for name, pos, opts in [
         ("map", ("dir", {"nargs": "?", "default": "."}), [("--top", {"type": int})]),
         ("read", ("symbol", {}), [("--neighbors", {"action": "store_true"}), ("--dir", {"default": "."})]),
-        ("impact", ("symbol", {}), [("--depth", {"type": int, "default": 3}),
-                                    ("--exact-only", {"action": "store_true"}), ("--dir", {"default": "."})]),
+        ("impact", ("symbol", {}), [("--depth", {"type": int, "default": 3}), ("--dir", {"default": "."})]),
         ("mcp", ("dir", {"nargs": "?", "default": "."}), []),
     ]:
         sp = sub.add_parser(name)
@@ -348,7 +344,7 @@ def main(argv: list[str] | None = None) -> int:
             sp.add_argument("--json", action="store_true")
     args = parser.parse_args(argv)
     if not (root := Path(args.dir).resolve()).is_dir():
-        return 1
+        parser.error(f"not a directory: {args.dir}")
     if args.command == "mcp":
         return run_mcp(root)
     data, text = run_query(args.command, root, vars(args))
