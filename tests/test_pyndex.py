@@ -332,5 +332,76 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
             self.assertEqual(json.loads(out)["total_symbols"], 2)
 
 
+class TestMCPServer(unittest.TestCase):
+    """Live subprocess tests for the MCP 2026-07-28 stdio server."""
+
+    def test_mcp_protocol_lifecycle_and_errors(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "svc.py").write_text(
+                "def leaf():\n    return 1\n\ndef entry():\n    return leaf()\n", encoding="utf-8"
+            )
+            script = str(Path(pyndex.__file__).resolve())
+            proc = subprocess.Popen(
+                [sys.executable, script, "mcp", tmp],
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
+            try:
+                requests = [
+                    json.dumps({"jsonrpc": "2.0", "id": 1, "method": "server/discover"}),
+                    json.dumps({"jsonrpc": "2.0", "id": 2, "method": "tools/list"}),
+                    json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 3,
+                        "method": "tools/call",
+                        "params": {"name": "repo_impact", "arguments": {"symbol": "leaf"}},
+                    }),
+                    json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 4,
+                        "method": "tools/call",
+                        "params": {"name": "repo_read", "arguments": {"symbol": "missing_sym"}},
+                    }),
+                    "{bad json",
+                    json.dumps({"jsonrpc": "2.0", "id": 5, "method": "unknown/method"}),
+                ]
+                out, err = proc.communicate("\n".join(requests) + "\n", timeout=5)
+                self.assertEqual(proc.returncode, 0, msg=err)
+                resps = [json.loads(line) for line in out.strip().splitlines()]
+                self.assertEqual(len(resps), 6)
+
+                # 1. server/discover
+                d = resps[0]["result"]
+                self.assertEqual(d["resultType"], "complete")
+                self.assertEqual(d["supportedVersions"], ["2026-07-28"])
+                self.assertEqual(d["ttlMs"], 0)
+                self.assertEqual(d["cacheScope"], "private")
+                self.assertIn("io.modelcontextprotocol/serverInfo", d["_meta"])
+
+                # 2. tools/list
+                tl = resps[1]["result"]
+                tool_names = {t["name"] for t in tl["tools"]}
+                self.assertEqual(tool_names, {"repo_map", "repo_read", "repo_impact"})
+
+                # 3. tools/call valid
+                tc = resps[2]["result"]
+                self.assertEqual(tc["resultType"], "complete")
+                self.assertEqual(tc["structuredContent"]["impacted"][0]["qualname"], "svc.entry")
+
+                # 4. tools/call tool error
+                te = resps[3]["result"]
+                self.assertTrue(te["isError"])
+
+                # 5. Parse error -32700 & 6. Method not found -32601
+                self.assertEqual(resps[4]["error"]["code"], -32700)
+                self.assertEqual(resps[5]["error"]["code"], -32601)
+            finally:
+                proc.kill()
+                proc.wait()
+
+
 if __name__ == "__main__":
     unittest.main()

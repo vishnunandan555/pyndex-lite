@@ -280,6 +280,56 @@ def run_query(cmd: str, root: Path, opts: dict) -> tuple[dict, str]:
         conn.close()
 
 
+MCP_TOOLS = [
+    {"name": f"repo_{n}", "description": d, "annotations": {"readOnlyHint": True}, "inputSchema": {
+        "type": "object", "properties": p, **({"required": ["symbol"]} if req else {})}}
+    for n, d, p, req in [
+        ("map", "Repo skeleton.", {"top": {"type": "integer", "minimum": 1}}, False),
+        ("read", "Read symbol.", {"symbol": {"type": "string"}, "neighbors": {"type": "boolean"}}, True),
+        ("impact", "Blast radius.", {"symbol": {"type": "string"}, "depth": {"type": "integer", "minimum": 1},
+                                     "exact_only": {"type": "boolean"}}, True),
+    ]
+]
+
+
+def run_mcp(root: Path) -> int:
+    """Run stateless MCP 2026-07-28 JSON-RPC 2.0 server over stdin/stdout."""
+    def reply(rid: object, res: dict | None = None, err: tuple[int, str] | None = None) -> None:
+        pl = {"error": {"code": err[0], "message": err[1]}} if err else {"result": res}
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, **pl}), flush=True)
+
+    for raw in sys.stdin:
+        if not (line := raw.strip()):
+            continue
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            reply(None, err=(-32700, "Parse error"))
+            continue
+        if not isinstance(req, dict) or "id" not in req:
+            continue
+        rid, meth, params = req["id"], req.get("method"), req.get("params") or {}
+        if not isinstance(params, dict):
+            reply(rid, err=(-32602, "Invalid params"))
+        elif meth in ("server/discover", "tools/list"):
+            ex = ({"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}, "_meta": {
+                "io.modelcontextprotocol/serverInfo": {"name": "pyndex", "version": "1.0.0"}}}
+                if meth == "server/discover" else {"tools": MCP_TOOLS})
+            reply(rid, {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", **ex})
+        elif meth == "tools/call":
+            name, args = params.get("name"), params.get("arguments") or {}
+            cmd = name[5:] if isinstance(name, str) and name.startswith("repo_") else ""
+            if cmd not in {"map", "read", "impact"} or not isinstance(args, dict) or (
+                    cmd in ("read", "impact") and not isinstance(args.get("symbol"), str)):
+                reply(rid, err=(-32602, "Invalid tool or params"))
+            else:
+                data, text = run_query(cmd, root, args)
+                reply(rid, {"resultType": "complete", "content": [{"type": "text", "text": text}],
+                            **({"isError": True} if "error" in data else {"structuredContent": data})})
+        else:
+            reply(rid, err=(-32601, f"Method not found: {meth}"))
+
+
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
     p = argparse.ArgumentParser(prog="pyndex")
@@ -289,13 +339,16 @@ def main(argv: list[str] | None = None) -> int:
         ("read", ("symbol", {}), [("--dir", {"default": "."}), ("--neighbors", {"action": "store_true"})]),
         ("impact", ("symbol", {}), [("--dir", {"default": "."}), ("--depth", {"type": int, "default": 3}),
                                     ("--exact-only", {"action": "store_true"})]),
+        ("mcp", ("dir", {"nargs": "?", "default": "."}), []),
     ]:
         sp = sub.add_parser(name)
         [sp.add_argument(f, **kw) for f, kw in [pos, *opts]]
-        sp.add_argument("--json", action="store_true")
+        name != "mcp" and sp.add_argument("--json", action="store_true")
     args = p.parse_args(argv)
     if not (root := Path(args.dir).resolve()).is_dir():
         return 1
+    if args.command == "mcp":
+        return run_mcp(root) or 0
     data, text = run_query(args.command, root, vars(args))
     return (print(json.dumps(data, indent=2) if args.json else text) or 0) or (1 if "error" in data else 0)
 
