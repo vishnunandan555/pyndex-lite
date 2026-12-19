@@ -6,72 +6,71 @@ from pathlib import Path
 
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", "build", "dist"}
 SCHEMA = (
-    "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,module TEXT,mtime_ns INT,size INT,"
-    "status TEXT,imports TEXT);CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY,"
-    "file TEXT REFERENCES files(path) ON DELETE CASCADE,qualname TEXT,name TEXT,kind TEXT,sig TEXT,"
-    "doc TEXT,start_line INT,end_line INT);CREATE TABLE IF NOT EXISTS edges(src_id INTEGER "
-    "REFERENCES symbols(id) ON DELETE CASCADE,dst_name TEXT,dst_id INTEGER REFERENCES symbols(id)"
-    " ON DELETE SET NULL,kind TEXT,confidence TEXT,line INT);"
+    "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,module TEXT,mtime_ns INT,size INT,status TEXT,"
+    "imports TEXT);CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY,file TEXT REFERENCES files(path)"
+    " ON DELETE CASCADE,qualname TEXT,name TEXT,kind TEXT,sig TEXT,doc TEXT,start_line INT,end_line INT);"
+    "CREATE TABLE IF NOT EXISTS edges(src_id INT REFERENCES symbols(id) ON DELETE CASCADE,dst_name TEXT,"
+    "dst_id INT REFERENCES symbols(id) ON DELETE SET NULL,kind TEXT,confidence TEXT,line INT);"
 )
 
 
-def call_name(n: ast.AST) -> str:
+def call_name(node: ast.AST) -> str:
     """Extract a dotted name from an AST call/base expression, preserving super()."""
-    if isinstance(n, ast.Name):
-        return n.id
-    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "super" and not n.args:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "super" and not node.args:
         return "__super__"
-    return (f"{pre}.{n.attr}" if (pre := call_name(n.value)) else n.attr) if isinstance(n, ast.Attribute) else ""
+    return (f"{pre}.{node.attr}" if (pre := call_name(node.value)) else node.attr) if isinstance(
+        node, ast.Attribute) else ""
 
 
-def extract_imports(tree: ast.Module, mod: str, is_init: bool) -> dict[str, str]:
+def extract_imports(tree: ast.Module, module: str, is_init: bool) -> dict[str, str]:
     """Extract {local_alias: dotted_target} from import statements."""
-    imps, parts = {}, (mod.split(".") if mod else [])
-    pkg = parts if is_init else parts[:-1]  # __init__.py represents the package itself
-    for n in ast.walk(tree):
-        if isinstance(n, ast.Import):
-            imps.update({a.asname or a.name.split(".")[0]: a.name if a.asname else a.name.split(".")[0]
-                         for a in n.names})
-        elif isinstance(n, ast.ImportFrom):
-            bp = pkg[: max(0, len(pkg) - (n.level - 1))] if n.level else []
-            base = ".".join([*bp, *([n.module] if n.module else [])]) if n.level else (n.module or "")
-            imps.update({a.asname or a.name: f"{base}.{a.name}" if base else a.name
-                         for a in n.names if a.name != "*"})
-    return imps
+    imports: dict[str, str] = {}
+    pkg = (module.split(".") if module else [])[: None if is_init else -1]  # __init__ is package root
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            imports.update({a.asname or (t := a.name.split(".", 1)[0]): a.name if a.asname else t for a in node.names})
+        elif isinstance(node, ast.ImportFrom):
+            bp = pkg[: max(0, len(pkg) - (node.level - 1))] if node.level else []
+            base = ".".join([*bp, *([node.module] if node.module else [])]) if node.level else (node.module or "")
+            imports.update({a.asname or a.name: f"{base}.{a.name}" if base else a.name
+                            for a in node.names if a.name != "*"})
+    return imports
 
 
-def extract_file(path: Path, mod: str, is_init: bool) -> tuple[str, list[tuple], list[tuple], dict[str, str]]:
+def extract_file(path: Path, module: str, is_init: bool) -> tuple[str, list[tuple], list[tuple], dict[str, str]]:
     """Parse a Python file and return (status, symbol_tuples, raw_edges, imports)."""
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError) as exc:
         return f"{type(exc).__name__}: {exc}", [], [], {}
-    syms, edges = [], []
+    symbols, edges = [], []
 
-    def visit(stmts: list[ast.stmt], scope: list[str], in_cls: bool, owner: str | None) -> None:
-        for s in stmts:
-            if isinstance(s, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-                is_c = isinstance(s, ast.ClassDef)
-                # Skip @typing.overload type stubs so they never shadow real implementations.
-                if not is_c and any((d.id if isinstance(d, ast.Name) else getattr(d, "attr", "")) == "overload"
-                                    for d in s.decorator_list):
+    def visit(stmts: list[ast.stmt], scope: list[str], in_class: bool, owner: str | None) -> None:
+        for stmt in stmts:
+            if isinstance(stmt, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                is_cls = isinstance(stmt, ast.ClassDef)
+                # Skip @typing.overload stubs so they never shadow real implementations.
+                if not is_cls and any(getattr(d, "id", getattr(d, "attr", "")) == "overload"
+                                      for d in stmt.decorator_list):
                     continue
-                qual = ".".join([*scope, s.name]) if scope else s.name
-                kind = "class" if is_c else (
-                    ("async_" if isinstance(s, ast.AsyncFunctionDef) else "") + ("method" if in_cls else "func"))
-                sig = (f"({', '.join(ast.unparse(b) for b in s.bases)})" if s.bases else "") if is_c else (
-                    f"({ast.unparse(s.args)})" + (f" -> {ast.unparse(s.returns)}" if s.returns else ""))
-                if is_c:
-                    edges.extend((qual, bn, "inherits", s.lineno) for b in s.bases if (bn := call_name(b)))
-                doc = next((ln.strip() for ln in (ast.get_docstring(s) or "").splitlines() if ln.strip()), "")
-                syms.append((qual, s.name, kind, sig, doc, s.lineno, s.end_lineno or s.lineno))
-                visit(s.body, [*scope, s.name], is_c, None if is_c else qual)
+                qual = ".".join([*scope, stmt.name]) if scope else stmt.name
+                kind = "class" if is_cls else (
+                    ("async_" if isinstance(stmt, ast.AsyncFunctionDef) else "") + ("method" if in_class else "func"))
+                if is_cls:
+                    edges.extend((qual, bn, "inherits", stmt.lineno) for b in stmt.bases if (bn := call_name(b)))
+                sig = (f"({', '.join(ast.unparse(b) for b in stmt.bases)})" if stmt.bases else "") if is_cls else (
+                    f"({ast.unparse(stmt.args)})" + (f" -> {ast.unparse(stmt.returns)}" if stmt.returns else ""))
+                doc = next((ln.strip() for ln in (ast.get_docstring(stmt) or "").splitlines() if ln.strip()), "")
+                symbols.append((qual, stmt.name, kind, sig, doc, stmt.lineno, stmt.end_lineno or stmt.lineno))
+                visit(stmt.body, [*scope, stmt.name], is_cls, None if is_cls else qual)
             elif owner:
-                edges.extend((owner, t, "calls", n.lineno)
-                             for n in ast.walk(s) if isinstance(n, ast.Call) and (t := call_name(n.func)))
+                edges.extend((owner, tgt, "calls", n.lineno)
+                             for n in ast.walk(stmt) if isinstance(n, ast.Call) and (tgt := call_name(n.func)))
 
-    visit(tree.body, [mod] if mod else [], False, None)
-    return "ok", syms, edges, extract_imports(tree, mod, is_init)
+    visit(tree.body, [module] if module else [], False, None)
+    return "ok", symbols, edges, extract_imports(tree, module, is_init)
 
 
 def resolve_edges(conn: sqlite3.Connection) -> None:
@@ -80,52 +79,53 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
     conn.execute("DELETE FROM edges WHERE confidence='candidate' AND rowid NOT IN "
                  "(SELECT MIN(rowid) FROM edges GROUP BY src_id,dst_name,kind,line)")
     by_qual, by_name, info, parents = {}, {}, {}, {}
-    for r in conn.execute("SELECT id,file,qualname,name,kind FROM symbols"):
-        by_qual[r["qualname"]], info[r["id"]] = r["id"], (r["file"], r["qualname"], r["kind"])
-        by_name.setdefault(r["name"], []).append(r["id"])
-    fmeta = {r["path"]: (r["module"], json.loads(r["imports"] or "{}"))
-             for r in conn.execute("SELECT path,module,imports FROM files")}
+    for row in conn.execute("SELECT id,file,qualname,name,kind FROM symbols"):
+        by_qual[row["qualname"]], info[row["id"]] = row["id"], (row["file"], row["qualname"], row["kind"])
+        by_name.setdefault(row["name"], []).append(row["id"])
+    file_meta = {r["path"]: (r["module"], json.loads(r["imports"] or "{}"))
+                 for r in conn.execute("SELECT path,module,imports FROM files")}
 
-    def res(sid: int, dst: str, kind: str) -> tuple[list[int], str]:
-        sf, sq, sk = info[sid]
-        mod, imps = fmeta[sf]
-        if kind == "calls" and sk in ("method", "async_method") and dst.startswith(("self.", "cls.", "__super__.")):
-            pre, attr = dst.split(".", 1)
-            cid = by_qual.get(sq.rsplit(".", 1)[0], -1)
-            q = (list(parents.get(cid, [])) if pre == "__super__" else [cid]) if "." not in attr else []
-            seen = set()
-            while q:
-                if (pid := q.pop(0)) in info and pid not in seen:
+    def resolve_one(src_id: int, dst: str, kind: str) -> tuple[list[int], str]:
+        src_file, src_qual, src_kind = info[src_id]
+        mod, imports = file_meta[src_file]
+        if kind == "calls" and "method" in src_kind and dst.startswith(("self.", "cls.", "__super__.")):
+            prefix, attr = dst.split(".", 1)
+            cls_id = by_qual.get(src_qual.rsplit(".", 1)[0], -1)
+            queue = (list(parents.get(cls_id, [])) if prefix == "__super__" else [cls_id]) if "." not in attr else []
+            seen: set[int] = set()
+            while queue:
+                if (pid := queue.pop(0)) in info and pid not in seen:
                     seen.add(pid)
-                    if (fq := f"{info[pid][1]}.{attr}") in by_qual:
-                        return [by_qual[fq]], "exact"
-                    q.extend(parents.get(pid, []))
+                    if (parent_meth := f"{info[pid][1]}.{attr}") in by_qual:
+                        return [by_qual[parent_meth]], "exact"
+                    queue.extend(parents.get(pid, []))
             return [], "external"
-        for i in range(len(parts := sq.split(".")) - 1, 0, -1):
-            if (c := ".".join(parts[:i]) + "." + dst) in by_qual:
-                return [by_qual[c]], "exact"
+        for i in range(len(parts := src_qual.split(".")) - 1, 0, -1):
+            if (cand := ".".join(parts[:i]) + "." + dst) in by_qual:
+                return [by_qual[cand]], "exact"
         head, *rest = dst.split(".", 1)
-        if head in imps:
-            full = imps[head] + (f".{rest[0]}" if rest else "")
+        if head in imports:
+            full = imports[head] + (f".{rest[0]}" if rest else "")
             return ([by_qual[full]], "exact") if full in by_qual else ([], "external")
-        if (same := f"{mod}.{dst}" if mod else dst) in by_qual:
-            return [by_qual[same]], "exact"
-        # Fan out dynamic calls across non-self matches to avoid false self-loops.
-        if "." in dst and (m := by_name.get(dst.rsplit(".", 1)[-1], [])):
-            return ([x for x in m if x != sid] or m)[:8], "candidate"
+        if (same_mod := f"{mod}.{dst}" if mod else dst) in by_qual:
+            return [by_qual[same_mod]], "exact"
+        # Fan out dynamic calls across non-self matches (capped) to avoid false self-loops.
+        if "." in dst and (matches := by_name.get(dst.rsplit(".", 1)[-1], [])):
+            return ([m for m in matches if m != src_id] or matches)[:8], "candidate"
         return [], "external"
 
-    upd, extra = [], []
+    updates, extra_rows = [], []
     # Resolve inheritance first so self./cls./super() calls can walk parent classes.
-    for kf, is_inh in [("kind='inherits'", True), ("kind!='inherits'", False)]:
-        for r in conn.execute(f"SELECT rowid,src_id,dst_name,kind,line FROM edges WHERE {kf}"):
-            dids, conf = res(r["src_id"], r["dst_name"], r["kind"])
+    for where_sql, is_inh in [("kind='inherits'", True), ("kind!='inherits'", False)]:
+        for row in conn.execute(f"SELECT rowid,src_id,dst_name,kind,line FROM edges WHERE {where_sql}"):
+            dids, conf = resolve_one(row["src_id"], row["dst_name"], row["kind"])
             if is_inh and dids:
-                parents.setdefault(r["src_id"], []).append(dids[0])
-            upd.append((dids[0] if dids else None, conf, r["rowid"]))
-            extra.extend((r["src_id"], r["dst_name"], d, r["kind"], conf, r["line"]) for d in dids[1:])
-    conn.executemany("UPDATE edges SET dst_id=?,confidence=? WHERE rowid=?", upd)
-    extra and conn.executemany("INSERT INTO edges VALUES(?,?,?,?,?,?)", extra)
+                parents.setdefault(row["src_id"], []).append(dids[0])
+            updates.append((dids[0] if dids else None, conf, row["rowid"]))
+            extra_rows.extend((row["src_id"], row["dst_name"], d, row["kind"], conf, row["line"]) for d in dids[1:])
+    conn.executemany("UPDATE edges SET dst_id=?,confidence=? WHERE rowid=?", updates)
+    if extra_rows:
+        conn.executemany("INSERT INTO edges VALUES(?,?,?,?,?,?)", extra_rows)
 
 
 def sync_repo(root: Path) -> sqlite3.Connection:
@@ -138,19 +138,24 @@ def sync_repo(root: Path) -> sqlite3.Connection:
         conn = sqlite3.connect(Path(tempfile.gettempdir()) /
                                f"pyndex_{hashlib.sha1(str(root).encode()).hexdigest()[:12]}.db")
         conn.executescript(SCHEMA)
-    conn.row_factory, _ = sqlite3.Row, conn.execute("PRAGMA foreign_keys=ON")
-    disk = {p.relative_to(root).as_posix(): (p.stat().st_mtime_ns, p.stat().st_size)
-            for dp, dns, fns in os.walk(root) if [dns.__setitem__(slice(None), [d for d in dns if d not in SKIP_DIRS])]
-            for fn in fns if fn.endswith(".py") and not (p := Path(dp) / fn).is_symlink()}
-    dbf = {r["path"]: (r["mtime_ns"], r["size"]) for r in conn.execute("SELECT path,mtime_ns,size FROM files")}
-    if deleted := set(dbf) - set(disk):
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+
+    disk: dict[str, tuple[int, int]] = {}
+    for dp, dns, fns in os.walk(root):
+        dns[:] = sorted(d for d in dns if d not in SKIP_DIRS)
+        for fn in sorted(fns):
+            if fn.endswith(".py") and not (full := Path(dp) / fn).is_symlink():
+                disk[full.relative_to(root).as_posix()] = (full.stat().st_mtime_ns, full.stat().st_size)
+
+    db_files = {r["path"]: (r["mtime_ns"], r["size"]) for r in conn.execute("SELECT path,mtime_ns,size FROM files")}
+    if deleted := set(db_files) - set(disk):
         conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in deleted])
-    for rel in (dirty := [p for p, m in disk.items() if dbf.get(p) != m]):
-        ps = list(Path(rel).with_suffix("").parts)
-        mod = ".".join(ps[:-1] if ps and ps[-1] == "__init__" else ps)
-        status, syms, raw_edges, imps = extract_file(root / rel, mod, Path(rel).name == "__init__.py")
+    for rel in (dirty := [p for p, meta in disk.items() if db_files.get(p) != meta]):
+        mod = ".".join(p[:-1] if (p := Path(rel).with_suffix("").parts) and p[-1] == "__init__" else p)
+        status, syms, raw_edges, imports = extract_file(root / rel, mod, Path(rel).name == "__init__.py")
         conn.execute("DELETE FROM files WHERE path=?", (rel,))
-        conn.execute("INSERT INTO files VALUES(?,?,?,?,?,?)", (rel, mod, *disk[rel], status, json.dumps(imps)))
+        conn.execute("INSERT INTO files VALUES(?,?,?,?,?,?)", (rel, mod, *disk[rel], status, json.dumps(imports)))
         q2id = {s[0]: conn.execute("INSERT INTO symbols(file,qualname,name,kind,sig,doc,start_line,end_line) "
                                    "VALUES(?,?,?,?,?,?,?,?)", (rel, *s)).lastrowid for s in syms}
         conn.executemany("INSERT INTO edges VALUES(?,?,NULL,?,'external',?)",
@@ -163,27 +168,23 @@ def sync_repo(root: Path) -> sqlite3.Connection:
 
 def resolve_symbol(conn: sqlite3.Connection, target: str) -> tuple[dict | None, dict | None]:
     """Resolve a symbol by qualname, short name, or inherited Class.method."""
-    if r := conn.execute("SELECT * FROM symbols WHERE qualname=?", (target,)).fetchone():
-        return dict(r), None
+    if row := conn.execute("SELECT * FROM symbols WHERE qualname=?", (target,)).fetchone():
+        return dict(row), None
     rows = conn.execute("SELECT * FROM symbols WHERE name=? OR qualname LIKE ? ORDER BY file,start_line",
                         (target, f"%.{target}")).fetchall()
     if len(rows) == 1:
         return dict(rows[0]), None
     if not rows and "." in target:
-        cls_p, attr = target.rsplit(".", 1)
-        q, seen = [r["id"] for r in conn.execute("SELECT id FROM symbols WHERE kind='class' AND "
-                                                "(qualname=? OR name=?)", (cls_p, cls_p))], set()
-        while q:
-            if (cid := q.pop(0)) not in seen:
-                seen.add(cid)
-                for e in conn.execute("SELECT s.id,s.qualname FROM edges e JOIN symbols s ON s.id=e.dst_id "
-                                      "WHERE e.src_id=? AND e.kind='inherits'", (cid,)):
-                    if r := conn.execute("SELECT * FROM symbols WHERE qualname=?",
-                                         (f"{e['qualname']}.{attr}",)).fetchone():
-                        return dict(r), None
-                    q.append(e["id"])
+        cls_part, attr = target.rsplit(".", 1)
+        # Walk inherited parent classes via UNION (automatically cycle-safe).
+        if inherited := conn.execute(
+            "WITH RECURSIVE p(id) AS (SELECT id FROM symbols WHERE kind='class' AND (qualname=? OR name=?) UNION "
+            "SELECT e.dst_id FROM edges e JOIN p ON e.src_id=p.id WHERE e.kind='inherits' AND e.dst_id IS NOT NULL) "
+            "SELECT s.* FROM p JOIN symbols c ON c.id=p.id JOIN symbols s ON s.qualname=c.qualname||'.'||? LIMIT 1",
+            (cls_part, cls_part, attr)).fetchone():
+            return dict(inherited), None
     return None, {"error": f"{'Ambiguous' if rows else 'Symbol not found'}: {target}",
-                  "matches": [dict(x) for x in rows]}
+                  "matches": [dict(r) for r in rows]}
 
 
 def query_map(conn: sqlite3.Connection, top: int | None = None) -> dict:
@@ -192,8 +193,8 @@ def query_map(conn: sqlite3.Connection, top: int | None = None) -> dict:
     rows = conn.execute("SELECT s.*,(SELECT COUNT(*) FROM edges e WHERE e.src_id=s.id OR e.dst_id=s.id) AS degree "
                         "FROM symbols s ORDER BY degree DESC,s.file,s.start_line").fetchall()
     by_file: dict[str, list[dict]] = {}
-    [by_file.setdefault(s["file"], []).append(dict(s))
-     for s in sorted((rows[:top] if top and top > 0 else rows), key=lambda x: (x["file"], x["start_line"]))]
+    for sym in sorted((rows[:top] if top and top > 0 else rows), key=lambda s: (s["file"], s["start_line"])):
+        by_file.setdefault(sym["file"], []).append(dict(sym))
     return {"files": files, "symbols_by_file": by_file, "total_symbols": len(rows)}
 
 
@@ -202,24 +203,24 @@ def query_read(conn: sqlite3.Connection, root: Path, symbol: str, neighbors: boo
     sym, err = resolve_symbol(conn, symbol)
     if err:
         return err
-    src = (root / sym["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+    lines = (root / sym["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
     if sym["kind"] == "class" and sym["end_line"] - sym["start_line"] > 60:
         kids = conn.execute("SELECT start_line,end_line,kind,name,sig FROM symbols WHERE qualname LIKE ? "
                             "ORDER BY start_line", (f"{sym['qualname']}.%",)).fetchall()
-        source = "\n".join([*src[sym["start_line"] - 1 : min(sym["end_line"], sym["start_line"] + 19)],
+        source = "\n".join([*lines[sym["start_line"] - 1 : min(sym["end_line"], sym["start_line"] + 19)],
                             f"  # ... ({sym['end_line']-sym['start_line']+1} lines; read Class.method)",
                             *(f"  L{k['start_line']}-{k['end_line']} [{k['kind']}] {k['name']}{k['sig']}"
                               for k in kids)])
     else:
-        source = "\n".join(src[sym["start_line"] - 1 : sym["end_line"]])
+        source = "\n".join(lines[sym["start_line"] - 1 : sym["end_line"]])
     res: dict = {"symbol": sym, "source": source}
     if neighbors:
-        res["callers"] = [dict(r) for r in conn.execute(
-            "SELECT s.qualname,s.file,e.line,e.kind,e.confidence FROM edges e JOIN symbols s ON s.id=e.src_id "
-            "WHERE e.dst_id=? ORDER BY s.file,e.line", (sym["id"],))]
-        res["callees"] = [dict(r) for r in conn.execute(
-            "SELECT COALESCE(d.qualname,e.dst_name) AS target,d.file,e.line,e.kind,e.confidence FROM edges e "
-            "LEFT JOIN symbols d ON d.id=e.dst_id WHERE e.src_id=? ORDER BY e.line", (sym["id"],))]
+        res["callers"] = [dict(r) for r in conn.execute("SELECT s.qualname,s.file,e.line,e.kind,e.confidence FROM "
+                          "edges e JOIN symbols s ON s.id=e.src_id WHERE e.dst_id=? ORDER BY s.file,e.line",
+                          (sym["id"],))]
+        res["callees"] = [dict(r) for r in conn.execute("SELECT COALESCE(d.qualname,e.dst_name) AS target,d.file,"
+                          "e.line,e.kind,e.confidence FROM edges e LEFT JOIN symbols d ON d.id=e.dst_id WHERE "
+                          "e.src_id=? ORDER BY e.line", (sym["id"],))]
     return res
 
 
@@ -228,16 +229,16 @@ def query_impact(conn: sqlite3.Connection, symbol: str, depth: int = 3, exact_on
     sym, err = resolve_symbol(conn, symbol)
     if err:
         return err
-    f = "AND e.confidence='exact'" if exact_only else ""
+    exact_sql = "AND e.confidence='exact'" if exact_only else ""
     # Track comma-delimited visited IDs so direct and mutual cycles terminate safely.
     rows = conn.execute(
         f"WITH RECURSIVE c(n,d,cf,vl,v) AS (SELECT e.src_id,1,e.confidence,e.line,','||?||','||e.src_id||',' FROM "
-        f"edges e WHERE e.dst_id=? {f} UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR e.confidence="
-        f"'candidate' THEN 'candidate' ELSE 'exact' END,e.line,c.v||e.src_id||',' FROM edges e JOIN c ON e.dst_id=c.n "
-        f"WHERE c.d<? {f} AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,s.start_line,MIN(c.d) "
-        f"AS depth,c.vl AS via_line,CASE WHEN MIN(CASE WHEN c.cf='exact' THEN 0 ELSE 1 END)=0 THEN 'exact' ELSE "
-        f"'candidate' END AS confidence FROM c JOIN symbols s ON s.id=c.n GROUP BY s.id ORDER BY depth,s.file,"
-        f"s.start_line", (sym["id"], sym["id"], depth)).fetchall()
+        f"edges e WHERE e.dst_id=? {exact_sql} UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR "
+        f"e.confidence='candidate' THEN 'candidate' ELSE 'exact' END,e.line,c.v||e.src_id||',' FROM edges e JOIN c ON "
+        f"e.dst_id=c.n WHERE c.d<? {exact_sql} AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,"
+        f"s.start_line,MIN(c.d) AS depth,c.vl AS via_line,CASE WHEN MIN(CASE WHEN c.cf='exact' THEN 0 ELSE 1 END)=0 "
+        f"THEN 'exact' ELSE 'candidate' END AS confidence FROM c JOIN symbols s ON s.id=c.n GROUP BY s.id ORDER BY "
+        f"depth,s.file,s.start_line", (sym["id"], sym["id"], depth)).fetchall()
     return {"root": sym, "depth": depth, "exact_only": exact_only, "impacted": [dict(r) for r in rows]}
 
 
@@ -247,23 +248,23 @@ def format_output(cmd: str, data: dict) -> str:
         return "\n".join([data["error"], *(f"  - {m['qualname']} ({m['file']}:{m['start_line']})"
                                            for m in data.get("matches", []))])
     if cmd == "map":
-        out = [f"{f['path']}  [ERROR: {f['status']}]" if f["status"] != "ok" else "\n".join([
+        lines = [f"{f['path']}  [ERROR: {f['status']}]" if f["status"] != "ok" else "\n".join([
             f"{f['path']} ({len(syms)} symbols)", *(
                 f"  L{s['start_line']}-{s['end_line']} [{s['kind']}] {s['name']}{s['sig']} (deg={s['degree']})"
                 + (f"  # {s['doc']}" if s["doc"] else "") for s in syms)])
             for f in data["files"] if f["status"] != "ok" or (syms := data["symbols_by_file"].get(f["path"]))]
-        return "\n".join(out) or "No Python symbols found."
+        return "\n".join(lines) or "No Python symbols found."
     if cmd == "read":
-        s = data["symbol"]
-        out = [f"# {s['qualname']} ({s['file']}:{s['start_line']}-{s['end_line']})",
-               *(f"{i:4d} | {ln}" for i, ln in enumerate(data["source"].splitlines(), s["start_line"]))]
-        for lbl, key, arr, tf in [("Callers", "callers", "<-", "qualname"), ("Callees", "callees", "->", "target")]:
+        sym = data["symbol"]
+        out = [f"# {sym['qualname']} ({sym['file']}:{sym['start_line']}-{sym['end_line']})",
+               *(f"{i:4d} | {ln}" for i, ln in enumerate(data["source"].splitlines(), sym["start_line"]))]
+        for lbl, key, arr, fld in [("Callers", "callers", "<-", "qualname"), ("Callees", "callees", "->", "target")]:
             if key in data:
-                out += [f"{lbl} ({len(data[key])}):", *(f"  {arr} {c[tf]} ({c.get('file') or ''}:{c['line']})"
-                                                       f" [{c['confidence']}]" for c in data[key])]
+                out.extend([f"{lbl} ({len(data[key])}):", *(
+                    f"  {arr} {c[fld]} ({c.get('file') or ''}:{c['line']}) [{c['confidence']}]" for c in data[key])])
         return "\n".join(out)
-    r = data["root"]
-    return "\n".join([f"Impact for {r['qualname']} ({r['file']}:{r['start_line']}) [depth<={data['depth']}]:",
+    root = data["root"]
+    return "\n".join([f"Impact for {root['qualname']} ({root['file']}:{root['start_line']}) [depth<={data['depth']}]:",
                       *([f"{'  '*i['depth']}- [{i['confidence']}] {i['qualname']} ({i['file']}:{i['via_line']})"
                          for i in data["impacted"]] or ["  (no upstream callers)"])])
 
@@ -287,16 +288,14 @@ MCP_TOOLS = [
         ("map", "Repo skeleton.", {"top": {"type": "integer", "minimum": 1}}, False),
         ("read", "Read symbol.", {"symbol": {"type": "string"}, "neighbors": {"type": "boolean"}}, True),
         ("impact", "Blast radius.", {"symbol": {"type": "string"}, "depth": {"type": "integer", "minimum": 1},
-                                     "exact_only": {"type": "boolean"}}, True),
-    ]
-]
+                                     "exact_only": {"type": "boolean"}}, True)]]
 
 
 def run_mcp(root: Path) -> int:
     """Run stateless MCP 2026-07-28 JSON-RPC 2.0 server over stdin/stdout."""
-    def reply(rid: object, res: dict | None = None, err: tuple[int, str] | None = None) -> None:
-        pl = {"error": {"code": err[0], "message": err[1]}} if err else {"result": res}
-        print(json.dumps({"jsonrpc": "2.0", "id": rid, **pl}), flush=True)
+    def reply(rid: object, result: dict | None = None, err: tuple[int, str] | None = None) -> None:
+        body = {"error": {"code": err[0], "message": err[1]}} if err else {"result": result}
+        print(json.dumps({"jsonrpc": "2.0", "id": rid, **body}), flush=True)
 
     for raw in sys.stdin:
         if not (line := raw.strip()):
@@ -308,15 +307,15 @@ def run_mcp(root: Path) -> int:
             continue
         if not isinstance(req, dict) or "id" not in req:
             continue
-        rid, meth, params = req["id"], req.get("method"), req.get("params") or {}
+        rid, method, params = req["id"], req.get("method"), req.get("params") or {}
         if not isinstance(params, dict):
             reply(rid, err=(-32602, "Invalid params"))
-        elif meth in ("server/discover", "tools/list"):
+        elif method in ("server/discover", "tools/list"):
             ex = ({"supportedVersions": ["2026-07-28"], "capabilities": {"tools": {}}, "_meta": {
                 "io.modelcontextprotocol/serverInfo": {"name": "pyndex", "version": "1.0.0"}}}
-                if meth == "server/discover" else {"tools": MCP_TOOLS})
+                if method == "server/discover" else {"tools": MCP_TOOLS})
             reply(rid, {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", **ex})
-        elif meth == "tools/call":
+        elif method == "tools/call":
             name, args = params.get("name"), params.get("arguments") or {}
             cmd = name[5:] if isinstance(name, str) and name.startswith("repo_") else ""
             if cmd not in {"map", "read", "impact"} or not isinstance(args, dict) or (
@@ -327,30 +326,34 @@ def run_mcp(root: Path) -> int:
                 reply(rid, {"resultType": "complete", "content": [{"type": "text", "text": text}],
                             **({"isError": True} if "error" in data else {"structuredContent": data})})
         else:
-            reply(rid, err=(-32601, f"Method not found: {meth}"))
+            reply(rid, err=(-32601, f"Method not found: {method}"))
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
-    p = argparse.ArgumentParser(prog="pyndex")
-    sub = p.add_subparsers(dest="command", required=True)
+    parser = argparse.ArgumentParser(prog="pyndex")
+    sub = parser.add_subparsers(dest="command", required=True)
     for name, pos, opts in [
         ("map", ("dir", {"nargs": "?", "default": "."}), [("--top", {"type": int})]),
-        ("read", ("symbol", {}), [("--dir", {"default": "."}), ("--neighbors", {"action": "store_true"})]),
-        ("impact", ("symbol", {}), [("--dir", {"default": "."}), ("--depth", {"type": int, "default": 3}),
-                                    ("--exact-only", {"action": "store_true"})]),
+        ("read", ("symbol", {}), [("--neighbors", {"action": "store_true"}), ("--dir", {"default": "."})]),
+        ("impact", ("symbol", {}), [("--depth", {"type": int, "default": 3}),
+                                    ("--exact-only", {"action": "store_true"}), ("--dir", {"default": "."})]),
         ("mcp", ("dir", {"nargs": "?", "default": "."}), []),
     ]:
         sp = sub.add_parser(name)
-        [sp.add_argument(f, **kw) for f, kw in [pos, *opts]]
-        name != "mcp" and sp.add_argument("--json", action="store_true")
-    args = p.parse_args(argv)
+        for flag, kw in [pos, *opts]:
+            sp.add_argument(flag, **kw)
+        if name != "mcp":
+            sp.add_argument("--json", action="store_true")
+    args = parser.parse_args(argv)
     if not (root := Path(args.dir).resolve()).is_dir():
         return 1
     if args.command == "mcp":
-        return run_mcp(root) or 0
+        return run_mcp(root)
     data, text = run_query(args.command, root, vars(args))
-    return (print(json.dumps(data, indent=2) if args.json else text) or 0) or (1 if "error" in data else 0)
+    print(json.dumps(data, indent=2) if args.json else text)
+    return 1 if "error" in data else 0
 
 
 if __name__ == "__main__":
