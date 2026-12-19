@@ -89,5 +89,84 @@ class TestPyndexMapAndSync(unittest.TestCase):
             self.assertNotIn("leaf()", out)
 
 
+class TestEdgeResolver(unittest.TestCase):
+    """Tests for cross-file edge resolution and confidence tagging."""
+
+    def _edges_for(self, root: Path, src_qual: str) -> list[tuple[str, str | None, str, str]]:
+        conn = pyndex.sync_repo(root)
+        try:
+            rows = conn.execute(
+                """
+                SELECT e.dst_name, d.qualname AS dst_qual, e.kind, e.confidence
+                FROM edges e
+                JOIN symbols s ON s.id = e.src_id
+                LEFT JOIN symbols d ON d.id = e.dst_id
+                WHERE s.qualname = ?
+                ORDER BY e.line
+                """,
+                (src_qual,),
+            ).fetchall()
+            return [(r["dst_name"], r["dst_qual"], r["kind"], r["confidence"]) for r in rows]
+        finally:
+            conn.close()
+
+    def test_exact_import_alias_relative_and_inheritance(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "pkg"
+            sub = pkg / "sub"
+            sub.mkdir(parents=True)
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (sub / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "helpers.py").write_text(
+                "def compute(x):\n    return x + 1\n\nclass Base:\n    def save(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            (sub / "service.py").write_text(
+                "import json\n"
+                "from ..helpers import compute as calc, Base\n\n"
+                "class Child(Base):\n"
+                "    def run(self, obj):\n"
+                "        calc(1)\n"
+                "        self.save()\n"
+                "        obj.save()\n"
+                "        json.loads('{}')\n",
+                encoding="utf-8",
+            )
+
+            self.assertEqual(
+                self._edges_for(root, "pkg.sub.service.Child"),
+                [("Base", "pkg.helpers.Base", "inherits", "exact")],
+            )
+            self.assertEqual(
+                self._edges_for(root, "pkg.sub.service.Child.run"),
+                [
+                    ("calc", "pkg.helpers.compute", "calls", "exact"),
+                    ("self.save", "pkg.helpers.Base.save", "calls", "exact"),
+                    ("obj.save", "pkg.helpers.Base.save", "calls", "candidate"),
+                    ("json.loads", None, "calls", "external"),
+                ],
+            )
+
+    def test_re_resolves_when_target_file_changes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            b = root / "b.py"
+            b.write_text("def target():\n    return 1\n", encoding="utf-8")
+            (root / "a.py").write_text("from b import target\n\ndef caller():\n    return target()\n", encoding="utf-8")
+
+            self.assertEqual(
+                self._edges_for(root, "a.caller"),
+                [("target", "b.target", "calls", "exact")],
+            )
+
+            # Edit only b.py; a.py is untouched on disk
+            b.write_text("def other():\n    pass\n\ndef target():\n    return 2\n", encoding="utf-8")
+            self.assertEqual(
+                self._edges_for(root, "a.caller"),
+                [("target", "b.target", "calls", "exact")],
+            )
+
+
 if __name__ == "__main__":
     unittest.main()

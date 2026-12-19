@@ -18,7 +18,8 @@ CREATE TABLE IF NOT EXISTS files (
     module TEXT NOT NULL,
     mtime_ns INTEGER NOT NULL,
     size INTEGER NOT NULL,
-    status TEXT NOT NULL
+    status TEXT NOT NULL,
+    imports TEXT NOT NULL DEFAULT '{}'
 );
 CREATE TABLE IF NOT EXISTS symbols (
     id INTEGER PRIMARY KEY,
@@ -108,8 +109,41 @@ def collect_calls(body: list[ast.stmt]) -> list[tuple[str, int]]:
     return calls
 
 
-def extract_file(path: Path, module: str) -> tuple[str, list[dict], list[tuple[str, str, str, int]]]:
-    """Parse a Python file and return (status, symbols, raw_edges).
+def extract_imports(tree: ast.Module, module: str, is_init: bool) -> dict[str, str]:
+    """Extract {local_alias: dotted_target} from top-level and nested import statements."""
+    imports: dict[str, str] = {}
+    mod_parts = module.split(".") if module else []
+    pkg_parts = mod_parts if is_init else mod_parts[:-1]
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                if alias.asname:
+                    imports[alias.asname] = alias.name
+                else:
+                    top = alias.name.split(".", 1)[0]
+                    imports[top] = top
+        elif isinstance(node, ast.ImportFrom):
+            if node.level > 0:
+                up = node.level - 1
+                base_parts = pkg_parts[: max(0, len(pkg_parts) - up)]
+                if node.module:
+                    base_parts = [*base_parts, node.module]
+                base = ".".join(base_parts)
+            else:
+                base = node.module or ""
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                local = alias.asname or alias.name
+                imports[local] = f"{base}.{alias.name}" if base else alias.name
+    return imports
+
+
+def extract_file(
+    path: Path, module: str, is_init: bool = False
+) -> tuple[str, list[dict], list[tuple[str, str, str, int]], dict[str, str]]:
+    """Parse a Python file and return (status, symbols, raw_edges, imports).
 
     Each raw edge is (src_qualname, dst_name, kind, line).
     """
@@ -117,7 +151,9 @@ def extract_file(path: Path, module: str) -> tuple[str, list[dict], list[tuple[s
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source, filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError) as exc:
-        return f"{type(exc).__name__}: {exc}", [], []
+        return f"{type(exc).__name__}: {exc}", [], [], {}
+
+    imports = extract_imports(tree, module, is_init)
 
     symbols: list[dict] = []
     raw_edges: list[tuple[str, str, str, int]] = []
@@ -162,7 +198,7 @@ def extract_file(path: Path, module: str) -> tuple[str, list[dict], list[tuple[s
 
     prefix = [module] if module else []
     visit_block(tree.body, prefix, False)
-    return "ok", symbols, raw_edges
+    return "ok", symbols, raw_edges, imports
 
 
 def walk_python_files(root: Path) -> dict[str, tuple[int, int]]:
@@ -183,6 +219,94 @@ def walk_python_files(root: Path) -> dict[str, tuple[int, int]]:
     return found
 
 
+def resolve_edges(conn: sqlite3.Connection) -> None:
+    """Resolve all edges to repo symbols and tag exact, candidate, or external."""
+    by_qual: dict[str, int] = {}
+    by_name: dict[str, list[int]] = {}
+    sym_info: dict[int, tuple[str, str, str]] = {}
+    for r in conn.execute("SELECT id, file, qualname, name, kind FROM symbols"):
+        sid = r["id"]
+        by_qual[r["qualname"]] = sid
+        by_name.setdefault(r["name"], []).append(sid)
+        sym_info[sid] = (r["file"], r["qualname"], r["kind"])
+
+    file_meta: dict[str, tuple[str, dict[str, str]]] = {}
+    for r in conn.execute("SELECT path, module, imports FROM files"):
+        file_meta[r["path"]] = (r["module"], json.loads(r["imports"] or "{}"))
+
+    parents: dict[int, list[int]] = {}
+
+    def resolve_target(src_id: int, dst_name: str, kind: str) -> tuple[int | None, str]:
+        src_file, src_qual, src_kind = sym_info[src_id]
+        mod, imports = file_meta[src_file]
+
+        # 1. self./cls. method resolution on current class and inherited parents
+        if kind == "calls" and src_kind in ("method", "async_method") and dst_name.startswith(("self.", "cls.")):
+            attr = dst_name.split(".", 1)[1]
+            if "." not in attr:
+                cls_qual = src_qual.rsplit(".", 1)[0]
+                if f"{cls_qual}.{attr}" in by_qual:
+                    return by_qual[f"{cls_qual}.{attr}"], "exact"
+                cls_id = by_qual.get(cls_qual)
+                queue = list(parents.get(cls_id, [])) if cls_id is not None else []
+                seen: set[int] = set()
+                while queue:
+                    pid = queue.pop(0)
+                    if pid in seen:
+                        continue
+                    seen.add(pid)
+                    p_qual = sym_info[pid][1]
+                    if f"{p_qual}.{attr}" in by_qual:
+                        return by_qual[f"{p_qual}.{attr}"], "exact"
+                    queue.extend(parents.get(pid, []))
+            return None, "external"
+
+        # 2. Enclosing scope prefixes (e.g. nested helper or class attribute)
+        parts = src_qual.split(".")
+        for i in range(len(parts) - 1, 0, -1):
+            cand = ".".join(parts[:i]) + "." + dst_name
+            if cand in by_qual:
+                return by_qual[cand], "exact"
+
+        # 3. Imported alias
+        head, *rest = dst_name.split(".", 1)
+        if head in imports:
+            full = imports[head] + (f".{rest[0]}" if rest else "")
+            if full in by_qual:
+                return by_qual[full], "exact"
+            return None, "external"
+
+        # 4. Same-file module symbol
+        same_mod = f"{mod}.{dst_name}" if mod else dst_name
+        if same_mod in by_qual:
+            return by_qual[same_mod], "exact"
+
+        # 5. Dynamic attribute call -> candidate match against repo symbols
+        if "." in dst_name:
+            short = dst_name.rsplit(".", 1)[-1]
+            matches = by_name.get(short, [])
+            if matches:
+                return matches[0], "candidate"
+
+        return None, "external"
+
+    # Resolve inheritance edges first so self./cls. calls can walk parent classes
+    updates: list[tuple[int | None, str, int]] = []
+    inherits_rows = conn.execute("SELECT rowid, src_id, dst_name, kind FROM edges WHERE kind = 'inherits'").fetchall()
+    for row in inherits_rows:
+        dst_id, conf = resolve_target(row["src_id"], row["dst_name"], "inherits")
+        if dst_id is not None:
+            parents.setdefault(row["src_id"], []).append(dst_id)
+        updates.append((dst_id, conf, row["rowid"]))
+
+    call_rows = conn.execute("SELECT rowid, src_id, dst_name, kind FROM edges WHERE kind != 'inherits'").fetchall()
+    for row in call_rows:
+        dst_id, conf = resolve_target(row["src_id"], row["dst_name"], row["kind"])
+        updates.append((dst_id, conf, row["rowid"]))
+
+    conn.executemany("UPDATE edges SET dst_id = ?, confidence = ? WHERE rowid = ?", updates)
+
+
 def sync_repo(root: Path) -> sqlite3.Connection:
     """Incrementally sync the SQLite code graph with Python files on disk."""
     conn = open_db(root)
@@ -200,12 +324,13 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     for rel in dirty:
         mtime_ns, size = disk_files[rel]
         mod = module_name(rel)
-        status, symbols, raw_edges = extract_file(root / rel, mod)
+        is_init = Path(rel).name == "__init__.py"
+        status, symbols, raw_edges, imports = extract_file(root / rel, mod, is_init)
 
         conn.execute("DELETE FROM files WHERE path = ?", (rel,))
         conn.execute(
-            "INSERT INTO files(path, module, mtime_ns, size, status) VALUES (?, ?, ?, ?, ?)",
-            (rel, mod, mtime_ns, size, status),
+            "INSERT INTO files(path, module, mtime_ns, size, status, imports) VALUES (?, ?, ?, ?, ?, ?)",
+            (rel, mod, mtime_ns, size, status, json.dumps(imports)),
         )
         qual_to_id: dict[str, int] = {}
         for sym in symbols:
@@ -230,10 +355,12 @@ def sync_repo(root: Path) -> sqlite3.Connection:
             if src_id is not None:
                 conn.execute(
                     "INSERT INTO edges(src_id, dst_name, dst_id, kind, confidence, line) "
-                    "VALUES (?, ?, NULL, ?, 'unresolved', ?)",
+                    "VALUES (?, ?, NULL, ?, 'external', ?)",
                     (src_id, dst_name, kind, lineno),
                 )
 
+    if deleted or dirty:
+        resolve_edges(conn)
     conn.commit()
     return conn
 
