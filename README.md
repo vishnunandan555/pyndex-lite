@@ -89,7 +89,7 @@ python3 pyndex.py mcp /path/to/repo
 
 ---
 
-## Verification & Sprint Rules
+## Verification & Reproducible Benchmarks
 
 Built under the **Code Olympics Winter Championship 2026 — Sprint** ruleset (≤ 300 counted lines, ≤ 120 chars/line, Python stdlib only; `tests/`, `README.md`, comments, and docstrings are free):
 
@@ -99,7 +99,19 @@ python3 sprint_count.py
 
 # Run full test suite (16 tests: hostile inputs, cycles, @overload, super(), live MCP)
 python3 -m unittest discover -s tests -v
+
+# Run the built-in benchmark on the offline fixture (0 Sprint lines)
+python3 tests/benchmark.py
+
+# Benchmark pyndex vs. targeted grep + +/-15-line context reads on any Python repo
+python3 tests/benchmark.py --dir /path/to/requests/src/requests --symbol Session.request
+python3 tests/benchmark.py --dir /path/to/click/src/click --symbol Command.invoke
 ```
+
+Measured `tests/benchmark.py` results on real repositories:
+* **`psf/requests` (`Session.request`):** `10,509` vs `90,677` chars (**+88.4% context reduction** in `0.120s`)
+* **`pallets/click` (`Command.invoke`):** `4,975` vs `32,090` chars (**+84.5% context reduction** in `0.156s`)
+*(Note: on tiny 4-file repos like `tests/fixtures/sample_app`, `map`+`impact`+`read` metadata is ~1.2k chars vs ~0.6k raw; `pyndex` shines on real multi-file codebases.)*
 
 ---
 
