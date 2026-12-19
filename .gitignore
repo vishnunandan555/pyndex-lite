@@ -1,6 +1,7 @@
 # Local planning notes & agent memory
 sprint-build-plan-python-code-graph-mcp-server.md
 .agent/
+.bench/
 
 # Runtime graph databases
 .pyndex.db

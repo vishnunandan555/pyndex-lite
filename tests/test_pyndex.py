@@ -1,6 +1,9 @@
 """Unit and hostile-input tests for pyndex (0 Sprint lines)."""
 
 import json
+import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -166,6 +169,167 @@ class TestEdgeResolver(unittest.TestCase):
                 self._edges_for(root, "a.caller"),
                 [("target", "b.target", "calls", "exact")],
             )
+
+
+class TestReadImpactDiffAndHostile(unittest.TestCase):
+    """Tests for read, impact, diff-impact, and hostile filesystem/syntax inputs."""
+
+    def test_read_slice_neighbors_and_ambiguity(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "mod.py").write_text(
+                "def leaf():\n    return 42\n\n"
+                "def caller():\n    return leaf()\n\n"
+                "class A:\n    def dup(self):\n        pass\n\n"
+                "class B:\n    def dup(self):\n        pass\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("read", "leaf", "--dir", tmp, "--neighbors", "--json")
+            self.assertEqual(code, 0)
+            data = json.loads(out)
+            self.assertEqual(data["source"], "def leaf():\n    return 42")
+            self.assertEqual([c["qualname"] for c in data["callers"]], ["mod.caller"])
+
+            # Ambiguous symbol returns non-zero with candidate list
+            code, out = run_cli("read", "dup", "--dir", tmp, "--json")
+            self.assertEqual(code, 1)
+            err = json.loads(out)
+            self.assertEqual(len(err["matches"]), 2)
+
+            # Unknown symbol returns non-zero
+            code, _ = run_cli("read", "nonexistent", "--dir", tmp)
+            self.assertEqual(code, 1)
+
+    def test_impact_cycles_depth_and_exact_only(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "cycles.py").write_text(
+                "def a():\n    return a() + c()\n\n"
+                "def b():\n    return a()\n\n"
+                "def c():\n    return b()\n\n"
+                "def dyn(obj):\n    return obj.a()\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("impact", "cycles.a", "--dir", tmp, "--depth", "5", "--json")
+            self.assertEqual(code, 0)
+            data = json.loads(out)
+            impacted = {item["qualname"]: item["confidence"] for item in data["impacted"]}
+            self.assertEqual(impacted["cycles.b"], "exact")
+            self.assertEqual(impacted["cycles.c"], "exact")
+            self.assertEqual(impacted["cycles.dyn"], "candidate")
+
+            # --exact-only filters out candidate path
+            code, out = run_cli("impact", "cycles.a", "--dir", tmp, "--exact-only", "--json")
+            self.assertEqual(code, 0)
+            exact_names = {item["qualname"] for item in json.loads(out)["impacted"]}
+            self.assertNotIn("cycles.dyn", exact_names)
+
+    def test_candidate_fanout_avoids_self_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "sess.py").write_text("class Session:\n    def request(self):\n        return 1\n", encoding="utf-8")
+            (root / "api.py").write_text("def request(sess):\n    return sess.request()\n", encoding="utf-8")
+
+            code, out = run_cli("impact", "Session.request", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            impacted = {i["qualname"]: i["confidence"] for i in json.loads(out)["impacted"]}
+            self.assertEqual(impacted.get("api.request"), "candidate")
+
+    def test_read_inherited_class_method(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "mixins.py").write_text(
+                "class BaseMixin:\n    def handle(self):\n        return 'ok'\n\n"
+                "class Child(BaseMixin):\n    pass\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("read", "Child.handle", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            data = json.loads(out)
+            self.assertEqual(data["symbol"]["qualname"], "mixins.BaseMixin.handle")
+
+    def test_readonly_directory_fallback_db(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text("def hello():\n    return 'hi'\n", encoding="utf-8")
+            os.chmod(root, 0o555)
+            try:
+                code, out = run_cli("map", tmp, "--json")
+                self.assertEqual(code, 0)
+                self.assertEqual(json.loads(out)["total_symbols"], 1)
+                self.assertFalse((root / ".pyndex.db").exists())
+            finally:
+                os.chmod(root, 0o755)
+
+    def test_overload_stubs_skipped_and_super_resolved(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "app.py").write_text(
+                "import typing\nfrom typing import overload\n\n"
+                "class Base:\n"
+                "    @typing.overload\n"
+                "    def invoke(self, x: int) -> int: ...\n"
+                "    @overload\n"
+                "    def invoke(self, x: str) -> str: ...\n"
+                "    def invoke(self, x):\n"
+                "        return x\n\n"
+                "class Child(Base):\n"
+                "    def invoke(self, x):\n"
+                "        return super().invoke(x)\n",
+                encoding="utf-8",
+            )
+            # Base.invoke is unambiguous and directly readable
+            code, out = run_cli("read", "Base.invoke", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["symbol"]["start_line"], 9)
+
+            # Child.invoke -> Base.invoke via super() is [exact], not self-loop
+            code, out = run_cli("impact", "Base.invoke", "--dir", tmp, "--exact-only", "--json")
+            self.assertEqual(code, 0)
+            impacted = [i["qualname"] for i in json.loads(out)["impacted"]]
+            self.assertEqual(impacted, ["app.Child.invoke"])
+
+    def test_large_class_read_returns_compact_outline(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            padding = "\n".join(f"        x_{i} = {i}" for i in range(65))
+            (root / "big.py").write_text(
+                f"class Big:\n    def m1(self):\n{padding}\n        return 1\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("read", "Big", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            src = json.loads(out)["source"]
+            self.assertIn("read Class.method", src)
+            self.assertIn("[method] m1(self)", src)
+            self.assertLess(len(src.splitlines()), 30)
+
+    def test_hostile_files_unicode_spaces_and_broken_symlink(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sub = root / "sp ace"
+            sub.mkdir()
+            (sub / "café.py").write_text("def brew():\n    return 'ok'\n", encoding="utf-8")
+            (root / "binary.py").write_bytes(b"\xff\xfe\x00\x00invalid_utf8")
+            os.symlink(root / "does_not_exist.py", root / "broken_link.py")
+
+            code, out = run_cli("map", tmp, "--json")
+            self.assertEqual(code, 0)
+            data = json.loads(out)
+            statuses = {f["path"]: f["status"] for f in data["files"]}
+            self.assertEqual(statuses["sp ace/café.py"], "ok")
+            self.assertIn("UnicodeDecodeError", statuses["binary.py"])
+
+    def test_chained_call_does_not_crash_ast_extractor(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "chained.py").write_text(
+                "def get_loop():\n    return None\n\ndef schedule():\n    get_loop().call_soon()\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("map", tmp, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["total_symbols"], 2)
 
 
 if __name__ == "__main__":

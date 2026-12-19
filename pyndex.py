@@ -1,447 +1,303 @@
 #!/usr/bin/env python3
-"""pyndex: Zero-dependency Python code graph & MCP stdio server."""
+"""pyndex: Zero-dependency Python code graph & MCP 2026-07-28 stdio server."""
 
-import argparse
-import ast
-import json
-import os
-import sqlite3
-import sys
+import argparse, ast, hashlib, json, os, sqlite3, sys, tempfile
 from pathlib import Path
 
-DB_NAME = ".pyndex.db"
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", "build", "dist"}
-
-SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS files (
-    path TEXT PRIMARY KEY,
-    module TEXT NOT NULL,
-    mtime_ns INTEGER NOT NULL,
-    size INTEGER NOT NULL,
-    status TEXT NOT NULL,
-    imports TEXT NOT NULL DEFAULT '{}'
-);
-CREATE TABLE IF NOT EXISTS symbols (
-    id INTEGER PRIMARY KEY,
-    file TEXT NOT NULL REFERENCES files(path) ON DELETE CASCADE,
-    qualname TEXT NOT NULL,
-    name TEXT NOT NULL,
-    kind TEXT NOT NULL,
-    sig TEXT NOT NULL,
-    doc TEXT NOT NULL,
-    start_line INTEGER NOT NULL,
-    end_line INTEGER NOT NULL
-);
-CREATE TABLE IF NOT EXISTS edges (
-    src_id INTEGER NOT NULL REFERENCES symbols(id) ON DELETE CASCADE,
-    dst_name TEXT NOT NULL,
-    dst_id INTEGER REFERENCES symbols(id) ON DELETE SET NULL,
-    kind TEXT NOT NULL,
-    confidence TEXT NOT NULL,
-    line INTEGER NOT NULL
-);
-"""
+SCHEMA = (
+    "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,module TEXT,mtime_ns INT,size INT,"
+    "status TEXT,imports TEXT);CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY,"
+    "file TEXT REFERENCES files(path) ON DELETE CASCADE,qualname TEXT,name TEXT,kind TEXT,sig TEXT,"
+    "doc TEXT,start_line INT,end_line INT);CREATE TABLE IF NOT EXISTS edges(src_id INTEGER "
+    "REFERENCES symbols(id) ON DELETE CASCADE,dst_name TEXT,dst_id INTEGER REFERENCES symbols(id)"
+    " ON DELETE SET NULL,kind TEXT,confidence TEXT,line INT);"
+)
 
 
-def open_db(root: Path) -> sqlite3.Connection:
-    """Open or initialize the SQLite graph database in the target repo root."""
-    conn = sqlite3.connect(root / DB_NAME)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.executescript(SCHEMA_SQL)
-    return conn
+def call_name(n: ast.AST) -> str:
+    """Extract a dotted name from an AST call/base expression, preserving super()."""
+    if isinstance(n, ast.Name):
+        return n.id
+    if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == "super" and not n.args:
+        return "__super__"
+    return (f"{pre}.{n.attr}" if (pre := call_name(n.value)) else n.attr) if isinstance(n, ast.Attribute) else ""
 
 
-def module_name(rel_path: str) -> str:
-    """Convert a relative POSIX path to a dotted Python module name."""
-    parts = list(Path(rel_path).with_suffix("").parts)
-    if parts and parts[-1] == "__init__":
-        parts.pop()
-    return ".".join(parts)
+def extract_imports(tree: ast.Module, mod: str, is_init: bool) -> dict[str, str]:
+    """Extract {local_alias: dotted_target} from import statements."""
+    imps, parts = {}, (mod.split(".") if mod else [])
+    pkg = parts if is_init else parts[:-1]  # __init__.py represents the package itself
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            imps.update({a.asname or a.name.split(".")[0]: a.name if a.asname else a.name.split(".")[0]
+                         for a in n.names})
+        elif isinstance(n, ast.ImportFrom):
+            bp = pkg[: max(0, len(pkg) - (n.level - 1))] if n.level else []
+            base = ".".join([*bp, *([n.module] if n.module else [])]) if n.level else (n.module or "")
+            imps.update({a.asname or a.name: f"{base}.{a.name}" if base else a.name
+                         for a in n.names if a.name != "*"})
+    return imps
 
 
-def first_doc_line(node: ast.AST) -> str:
-    """Return the first non-empty line of a node's docstring, or ''."""
-    doc = ast.get_docstring(node) or ""
-    for line in doc.splitlines():
-        stripped = line.strip()
-        if stripped:
-            return stripped
-    return ""
-
-
-def format_sig(node: ast.AST) -> str:
-    """Build a compact signature string for a class or function AST node."""
-    if isinstance(node, ast.ClassDef):
-        bases = ", ".join(ast.unparse(b) for b in node.bases)
-        return f"({bases})" if bases else ""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-        sig = f"({ast.unparse(node.args)})"
-        if node.returns is not None:
-            sig += f" -> {ast.unparse(node.returns)}"
-        return sig
-    return ""
-
-
-def call_target_name(node: ast.AST) -> str:
-    """Extract a dotted name from an ast.Call.func expression, or '' if dynamic."""
-    if isinstance(node, ast.Name):
-        return node.id
-    if isinstance(node, ast.Attribute):
-        prefix = call_target_name(node.value)
-        return f"{prefix}.{node.attr}" if prefix else node.attr
-    return ""
-
-
-def collect_calls(body: list[ast.stmt]) -> list[tuple[str, int]]:
-    """Collect (target_name, lineno) for calls directly inside body, skipping nested defs."""
-    calls: list[tuple[str, int]] = []
-    stack: list[ast.AST] = list(reversed(body))
-    while stack:
-        node = stack.pop()
-        if isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if isinstance(node, ast.Call):
-            target = call_target_name(node.func)
-            if target:
-                calls.append((target, node.lineno))
-        stack.extend(reversed(list(ast.iter_child_nodes(node))))
-    return calls
-
-
-def extract_imports(tree: ast.Module, module: str, is_init: bool) -> dict[str, str]:
-    """Extract {local_alias: dotted_target} from top-level and nested import statements."""
-    imports: dict[str, str] = {}
-    mod_parts = module.split(".") if module else []
-    pkg_parts = mod_parts if is_init else mod_parts[:-1]
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                if alias.asname:
-                    imports[alias.asname] = alias.name
-                else:
-                    top = alias.name.split(".", 1)[0]
-                    imports[top] = top
-        elif isinstance(node, ast.ImportFrom):
-            if node.level > 0:
-                up = node.level - 1
-                base_parts = pkg_parts[: max(0, len(pkg_parts) - up)]
-                if node.module:
-                    base_parts = [*base_parts, node.module]
-                base = ".".join(base_parts)
-            else:
-                base = node.module or ""
-            for alias in node.names:
-                if alias.name == "*":
-                    continue
-                local = alias.asname or alias.name
-                imports[local] = f"{base}.{alias.name}" if base else alias.name
-    return imports
-
-
-def extract_file(
-    path: Path, module: str, is_init: bool = False
-) -> tuple[str, list[dict], list[tuple[str, str, str, int]], dict[str, str]]:
-    """Parse a Python file and return (status, symbols, raw_edges, imports).
-
-    Each raw edge is (src_qualname, dst_name, kind, line).
-    """
+def extract_file(path: Path, mod: str, is_init: bool) -> tuple[str, list[tuple], list[tuple], dict[str, str]]:
+    """Parse a Python file and return (status, symbol_tuples, raw_edges, imports)."""
     try:
-        source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(path))
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (OSError, UnicodeDecodeError, SyntaxError) as exc:
         return f"{type(exc).__name__}: {exc}", [], [], {}
+    syms, edges = [], []
 
-    imports = extract_imports(tree, module, is_init)
+    def visit(stmts: list[ast.stmt], scope: list[str], in_cls: bool, owner: str | None) -> None:
+        for s in stmts:
+            if isinstance(s, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
+                is_c = isinstance(s, ast.ClassDef)
+                # Skip @typing.overload type stubs so they never shadow real implementations.
+                if not is_c and any((d.id if isinstance(d, ast.Name) else getattr(d, "attr", "")) == "overload"
+                                    for d in s.decorator_list):
+                    continue
+                qual = ".".join([*scope, s.name]) if scope else s.name
+                kind = "class" if is_c else (
+                    ("async_" if isinstance(s, ast.AsyncFunctionDef) else "") + ("method" if in_cls else "func"))
+                sig = (f"({', '.join(ast.unparse(b) for b in s.bases)})" if s.bases else "") if is_c else (
+                    f"({ast.unparse(s.args)})" + (f" -> {ast.unparse(s.returns)}" if s.returns else ""))
+                if is_c:
+                    edges.extend((qual, bn, "inherits", s.lineno) for b in s.bases if (bn := call_name(b)))
+                doc = next((ln.strip() for ln in (ast.get_docstring(s) or "").splitlines() if ln.strip()), "")
+                syms.append((qual, s.name, kind, sig, doc, s.lineno, s.end_lineno or s.lineno))
+                visit(s.body, [*scope, s.name], is_c, None if is_c else qual)
+            elif owner:
+                edges.extend((owner, t, "calls", n.lineno)
+                             for n in ast.walk(s) if isinstance(n, ast.Call) and (t := call_name(n.func)))
 
-    symbols: list[dict] = []
-    raw_edges: list[tuple[str, str, str, int]] = []
-
-    def visit_block(stmts: list[ast.stmt], scope: list[str], in_class: bool) -> None:
-        for stmt in stmts:
-            if isinstance(stmt, ast.ClassDef):
-                qual = ".".join([*scope, stmt.name]) if scope else stmt.name
-                symbols.append({
-                    "qualname": qual,
-                    "name": stmt.name,
-                    "kind": "class",
-                    "sig": format_sig(stmt),
-                    "doc": first_doc_line(stmt),
-                    "start_line": stmt.lineno,
-                    "end_line": stmt.end_lineno or stmt.lineno,
-                })
-                for base in stmt.bases:
-                    base_name = call_target_name(base)
-                    if base_name:
-                        raw_edges.append((qual, base_name, "inherits", stmt.lineno))
-                visit_block(stmt.body, [*scope, stmt.name], True)
-            elif isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                qual = ".".join([*scope, stmt.name]) if scope else stmt.name
-                is_async = isinstance(stmt, ast.AsyncFunctionDef)
-                if in_class:
-                    kind = "async_method" if is_async else "method"
-                else:
-                    kind = "async_func" if is_async else "func"
-                symbols.append({
-                    "qualname": qual,
-                    "name": stmt.name,
-                    "kind": kind,
-                    "sig": format_sig(stmt),
-                    "doc": first_doc_line(stmt),
-                    "start_line": stmt.lineno,
-                    "end_line": stmt.end_lineno or stmt.lineno,
-                })
-                for target, lineno in collect_calls(stmt.body):
-                    raw_edges.append((qual, target, "calls", lineno))
-                visit_block(stmt.body, [*scope, stmt.name], False)
-
-    prefix = [module] if module else []
-    visit_block(tree.body, prefix, False)
-    return "ok", symbols, raw_edges, imports
-
-
-def walk_python_files(root: Path) -> dict[str, tuple[int, int]]:
-    """Walk root and return {rel_posix_path: (mtime_ns, size)} for all .py files."""
-    found: dict[str, tuple[int, int]] = {}
-    for dirpath, dirnames, filenames in os.walk(root):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for fname in sorted(filenames):
-            if not fname.endswith(".py"):
-                continue
-            full = Path(dirpath) / fname
-            try:
-                st = full.stat()
-            except OSError:
-                continue
-            rel = full.relative_to(root).as_posix()
-            found[rel] = (st.st_mtime_ns, st.st_size)
-    return found
+    visit(tree.body, [mod] if mod else [], False, None)
+    return "ok", syms, edges, extract_imports(tree, mod, is_init)
 
 
 def resolve_edges(conn: sqlite3.Connection) -> None:
     """Resolve all edges to repo symbols and tag exact, candidate, or external."""
-    by_qual: dict[str, int] = {}
-    by_name: dict[str, list[int]] = {}
-    sym_info: dict[int, tuple[str, str, str]] = {}
-    for r in conn.execute("SELECT id, file, qualname, name, kind FROM symbols"):
-        sid = r["id"]
-        by_qual[r["qualname"]] = sid
-        by_name.setdefault(r["name"], []).append(sid)
-        sym_info[sid] = (r["file"], r["qualname"], r["kind"])
+    # Dedupe expanded candidate rows before re-resolving on incremental sync.
+    conn.execute("DELETE FROM edges WHERE confidence='candidate' AND rowid NOT IN "
+                 "(SELECT MIN(rowid) FROM edges GROUP BY src_id,dst_name,kind,line)")
+    by_qual, by_name, info, parents = {}, {}, {}, {}
+    for r in conn.execute("SELECT id,file,qualname,name,kind FROM symbols"):
+        by_qual[r["qualname"]], info[r["id"]] = r["id"], (r["file"], r["qualname"], r["kind"])
+        by_name.setdefault(r["name"], []).append(r["id"])
+    fmeta = {r["path"]: (r["module"], json.loads(r["imports"] or "{}"))
+             for r in conn.execute("SELECT path,module,imports FROM files")}
 
-    file_meta: dict[str, tuple[str, dict[str, str]]] = {}
-    for r in conn.execute("SELECT path, module, imports FROM files"):
-        file_meta[r["path"]] = (r["module"], json.loads(r["imports"] or "{}"))
-
-    parents: dict[int, list[int]] = {}
-
-    def resolve_target(src_id: int, dst_name: str, kind: str) -> tuple[int | None, str]:
-        src_file, src_qual, src_kind = sym_info[src_id]
-        mod, imports = file_meta[src_file]
-
-        # 1. self./cls. method resolution on current class and inherited parents
-        if kind == "calls" and src_kind in ("method", "async_method") and dst_name.startswith(("self.", "cls.")):
-            attr = dst_name.split(".", 1)[1]
-            if "." not in attr:
-                cls_qual = src_qual.rsplit(".", 1)[0]
-                if f"{cls_qual}.{attr}" in by_qual:
-                    return by_qual[f"{cls_qual}.{attr}"], "exact"
-                cls_id = by_qual.get(cls_qual)
-                queue = list(parents.get(cls_id, [])) if cls_id is not None else []
-                seen: set[int] = set()
-                while queue:
-                    pid = queue.pop(0)
-                    if pid in seen:
-                        continue
+    def res(sid: int, dst: str, kind: str) -> tuple[list[int], str]:
+        sf, sq, sk = info[sid]
+        mod, imps = fmeta[sf]
+        if kind == "calls" and sk in ("method", "async_method") and dst.startswith(("self.", "cls.", "__super__.")):
+            pre, attr = dst.split(".", 1)
+            cid = by_qual.get(sq.rsplit(".", 1)[0], -1)
+            q = (list(parents.get(cid, [])) if pre == "__super__" else [cid]) if "." not in attr else []
+            seen = set()
+            while q:
+                if (pid := q.pop(0)) in info and pid not in seen:
                     seen.add(pid)
-                    p_qual = sym_info[pid][1]
-                    if f"{p_qual}.{attr}" in by_qual:
-                        return by_qual[f"{p_qual}.{attr}"], "exact"
-                    queue.extend(parents.get(pid, []))
-            return None, "external"
+                    if (fq := f"{info[pid][1]}.{attr}") in by_qual:
+                        return [by_qual[fq]], "exact"
+                    q.extend(parents.get(pid, []))
+            return [], "external"
+        for i in range(len(parts := sq.split(".")) - 1, 0, -1):
+            if (c := ".".join(parts[:i]) + "." + dst) in by_qual:
+                return [by_qual[c]], "exact"
+        head, *rest = dst.split(".", 1)
+        if head in imps:
+            full = imps[head] + (f".{rest[0]}" if rest else "")
+            return ([by_qual[full]], "exact") if full in by_qual else ([], "external")
+        if (same := f"{mod}.{dst}" if mod else dst) in by_qual:
+            return [by_qual[same]], "exact"
+        # Fan out dynamic calls across non-self matches to avoid false self-loops.
+        if "." in dst and (m := by_name.get(dst.rsplit(".", 1)[-1], [])):
+            return ([x for x in m if x != sid] or m)[:8], "candidate"
+        return [], "external"
 
-        # 2. Enclosing scope prefixes (e.g. nested helper or class attribute)
-        parts = src_qual.split(".")
-        for i in range(len(parts) - 1, 0, -1):
-            cand = ".".join(parts[:i]) + "." + dst_name
-            if cand in by_qual:
-                return by_qual[cand], "exact"
-
-        # 3. Imported alias
-        head, *rest = dst_name.split(".", 1)
-        if head in imports:
-            full = imports[head] + (f".{rest[0]}" if rest else "")
-            if full in by_qual:
-                return by_qual[full], "exact"
-            return None, "external"
-
-        # 4. Same-file module symbol
-        same_mod = f"{mod}.{dst_name}" if mod else dst_name
-        if same_mod in by_qual:
-            return by_qual[same_mod], "exact"
-
-        # 5. Dynamic attribute call -> candidate match against repo symbols
-        if "." in dst_name:
-            short = dst_name.rsplit(".", 1)[-1]
-            matches = by_name.get(short, [])
-            if matches:
-                return matches[0], "candidate"
-
-        return None, "external"
-
-    # Resolve inheritance edges first so self./cls. calls can walk parent classes
-    updates: list[tuple[int | None, str, int]] = []
-    inherits_rows = conn.execute("SELECT rowid, src_id, dst_name, kind FROM edges WHERE kind = 'inherits'").fetchall()
-    for row in inherits_rows:
-        dst_id, conf = resolve_target(row["src_id"], row["dst_name"], "inherits")
-        if dst_id is not None:
-            parents.setdefault(row["src_id"], []).append(dst_id)
-        updates.append((dst_id, conf, row["rowid"]))
-
-    call_rows = conn.execute("SELECT rowid, src_id, dst_name, kind FROM edges WHERE kind != 'inherits'").fetchall()
-    for row in call_rows:
-        dst_id, conf = resolve_target(row["src_id"], row["dst_name"], row["kind"])
-        updates.append((dst_id, conf, row["rowid"]))
-
-    conn.executemany("UPDATE edges SET dst_id = ?, confidence = ? WHERE rowid = ?", updates)
+    upd, extra = [], []
+    # Resolve inheritance first so self./cls./super() calls can walk parent classes.
+    for kf, is_inh in [("kind='inherits'", True), ("kind!='inherits'", False)]:
+        for r in conn.execute(f"SELECT rowid,src_id,dst_name,kind,line FROM edges WHERE {kf}"):
+            dids, conf = res(r["src_id"], r["dst_name"], r["kind"])
+            if is_inh and dids:
+                parents.setdefault(r["src_id"], []).append(dids[0])
+            upd.append((dids[0] if dids else None, conf, r["rowid"]))
+            extra.extend((r["src_id"], r["dst_name"], d, r["kind"], conf, r["line"]) for d in dids[1:])
+    conn.executemany("UPDATE edges SET dst_id=?,confidence=? WHERE rowid=?", upd)
+    extra and conn.executemany("INSERT INTO edges VALUES(?,?,?,?,?,?)", extra)
 
 
 def sync_repo(root: Path) -> sqlite3.Connection:
     """Incrementally sync the SQLite code graph with Python files on disk."""
-    conn = open_db(root)
-    disk_files = walk_python_files(root)
-    db_files = {
-        row["path"]: (row["mtime_ns"], row["size"])
-        for row in conn.execute("SELECT path, mtime_ns, size FROM files")
-    }
-
-    deleted = set(db_files) - set(disk_files)
-    if deleted:
-        conn.executemany("DELETE FROM files WHERE path = ?", [(p,) for p in deleted])
-
-    dirty = [p for p, meta in disk_files.items() if db_files.get(p) != meta]
-    for rel in dirty:
-        mtime_ns, size = disk_files[rel]
-        mod = module_name(rel)
-        is_init = Path(rel).name == "__init__.py"
-        status, symbols, raw_edges, imports = extract_file(root / rel, mod, is_init)
-
-        conn.execute("DELETE FROM files WHERE path = ?", (rel,))
-        conn.execute(
-            "INSERT INTO files(path, module, mtime_ns, size, status, imports) VALUES (?, ?, ?, ?, ?, ?)",
-            (rel, mod, mtime_ns, size, status, json.dumps(imports)),
-        )
-        qual_to_id: dict[str, int] = {}
-        for sym in symbols:
-            cur = conn.execute(
-                "INSERT INTO symbols(file, qualname, name, kind, sig, doc, start_line, end_line) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    rel,
-                    sym["qualname"],
-                    sym["name"],
-                    sym["kind"],
-                    sym["sig"],
-                    sym["doc"],
-                    sym["start_line"],
-                    sym["end_line"],
-                ),
-            )
-            qual_to_id[sym["qualname"]] = cur.lastrowid
-
-        for src_qual, dst_name, kind, lineno in raw_edges:
-            src_id = qual_to_id.get(src_qual)
-            if src_id is not None:
-                conn.execute(
-                    "INSERT INTO edges(src_id, dst_name, dst_id, kind, confidence, line) "
-                    "VALUES (?, ?, NULL, ?, 'external', ?)",
-                    (src_id, dst_name, kind, lineno),
-                )
-
+    # Fall back to temp storage when targeting read-only directories.
+    try:
+        conn = sqlite3.connect(root / ".pyndex.db")
+        conn.executescript(SCHEMA)
+    except sqlite3.OperationalError:
+        conn = sqlite3.connect(Path(tempfile.gettempdir()) /
+                               f"pyndex_{hashlib.sha1(str(root).encode()).hexdigest()[:12]}.db")
+        conn.executescript(SCHEMA)
+    conn.row_factory, _ = sqlite3.Row, conn.execute("PRAGMA foreign_keys=ON")
+    disk = {p.relative_to(root).as_posix(): (p.stat().st_mtime_ns, p.stat().st_size)
+            for dp, dns, fns in os.walk(root) if [dns.__setitem__(slice(None), [d for d in dns if d not in SKIP_DIRS])]
+            for fn in fns if fn.endswith(".py") and not (p := Path(dp) / fn).is_symlink()}
+    dbf = {r["path"]: (r["mtime_ns"], r["size"]) for r in conn.execute("SELECT path,mtime_ns,size FROM files")}
+    if deleted := set(dbf) - set(disk):
+        conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in deleted])
+    for rel in (dirty := [p for p, m in disk.items() if dbf.get(p) != m]):
+        ps = list(Path(rel).with_suffix("").parts)
+        mod = ".".join(ps[:-1] if ps and ps[-1] == "__init__" else ps)
+        status, syms, raw_edges, imps = extract_file(root / rel, mod, Path(rel).name == "__init__.py")
+        conn.execute("DELETE FROM files WHERE path=?", (rel,))
+        conn.execute("INSERT INTO files VALUES(?,?,?,?,?,?)", (rel, mod, *disk[rel], status, json.dumps(imps)))
+        q2id = {s[0]: conn.execute("INSERT INTO symbols(file,qualname,name,kind,sig,doc,start_line,end_line) "
+                                   "VALUES(?,?,?,?,?,?,?,?)", (rel, *s)).lastrowid for s in syms}
+        conn.executemany("INSERT INTO edges VALUES(?,?,NULL,?,'external',?)",
+                         [(q2id[sq], dn, k, ln) for sq, dn, k, ln in raw_edges if sq in q2id])
     if deleted or dirty:
         resolve_edges(conn)
     conn.commit()
     return conn
 
 
+def resolve_symbol(conn: sqlite3.Connection, target: str) -> tuple[dict | None, dict | None]:
+    """Resolve a symbol by qualname, short name, or inherited Class.method."""
+    if r := conn.execute("SELECT * FROM symbols WHERE qualname=?", (target,)).fetchone():
+        return dict(r), None
+    rows = conn.execute("SELECT * FROM symbols WHERE name=? OR qualname LIKE ? ORDER BY file,start_line",
+                        (target, f"%.{target}")).fetchall()
+    if len(rows) == 1:
+        return dict(rows[0]), None
+    if not rows and "." in target:
+        cls_p, attr = target.rsplit(".", 1)
+        q, seen = [r["id"] for r in conn.execute("SELECT id FROM symbols WHERE kind='class' AND "
+                                                "(qualname=? OR name=?)", (cls_p, cls_p))], set()
+        while q:
+            if (cid := q.pop(0)) not in seen:
+                seen.add(cid)
+                for e in conn.execute("SELECT s.id,s.qualname FROM edges e JOIN symbols s ON s.id=e.dst_id "
+                                      "WHERE e.src_id=? AND e.kind='inherits'", (cid,)):
+                    if r := conn.execute("SELECT * FROM symbols WHERE qualname=?",
+                                         (f"{e['qualname']}.{attr}",)).fetchone():
+                        return dict(r), None
+                    q.append(e["id"])
+    return None, {"error": f"{'Ambiguous' if rows else 'Symbol not found'}: {target}",
+                  "matches": [dict(x) for x in rows]}
+
+
 def query_map(conn: sqlite3.Connection, top: int | None = None) -> dict:
     """Return an architectural skeleton grouped by file, ranked by symbol graph degree."""
-    files = [dict(r) for r in conn.execute("SELECT path, module, status FROM files ORDER BY path")]
-    rows = conn.execute(
-        """
-        SELECT s.id, s.file, s.qualname, s.name, s.kind, s.sig, s.doc, s.start_line, s.end_line,
-               (SELECT COUNT(*) FROM edges e WHERE e.src_id = s.id OR e.dst_id = s.id) AS degree
-        FROM symbols s
-        ORDER BY degree DESC, s.file, s.start_line
-        """
-    ).fetchall()
-    selected = [dict(r) for r in (rows[:top] if top is not None and top > 0 else rows)]
+    files = [dict(r) for r in conn.execute("SELECT path,module,status FROM files ORDER BY path")]
+    rows = conn.execute("SELECT s.*,(SELECT COUNT(*) FROM edges e WHERE e.src_id=s.id OR e.dst_id=s.id) AS degree "
+                        "FROM symbols s ORDER BY degree DESC,s.file,s.start_line").fetchall()
     by_file: dict[str, list[dict]] = {}
-    for sym in selected:
-        by_file.setdefault(sym["file"], []).append(sym)
-    for syms in by_file.values():
-        syms.sort(key=lambda s: s["start_line"])
+    [by_file.setdefault(s["file"], []).append(dict(s))
+     for s in sorted((rows[:top] if top and top > 0 else rows), key=lambda x: (x["file"], x["start_line"]))]
     return {"files": files, "symbols_by_file": by_file, "total_symbols": len(rows)}
 
 
-def format_map(data: dict) -> str:
-    """Render the repository map as a compact human-readable skeleton."""
-    lines: list[str] = []
-    by_file = data["symbols_by_file"]
-    for f in data["files"]:
-        path = f["path"]
-        syms = by_file.get(path, [])
-        if f["status"] != "ok":
-            lines.append(f"{path}  [ERROR: {f['status']}]")
-            continue
-        if not syms:
-            continue
-        lines.append(f"{path} ({len(syms)} symbols)")
-        for s in syms:
-            doc = f"  # {s['doc']}" if s["doc"] else ""
-            lines.append(
-                f"  L{s['start_line']}-{s['end_line']} [{s['kind']}] {s['name']}{s['sig']}"
-                f" (deg={s['degree']}){doc}"
-            )
-    if not lines:
-        return "No Python symbols found."
-    return "\n".join(lines)
+def query_read(conn: sqlite3.Connection, root: Path, symbol: str, neighbors: bool = False) -> dict:
+    """Read exact source lines of a symbol, outlining oversized classes for agent context."""
+    sym, err = resolve_symbol(conn, symbol)
+    if err:
+        return err
+    src = (root / sym["file"]).read_text(encoding="utf-8", errors="replace").splitlines()
+    if sym["kind"] == "class" and sym["end_line"] - sym["start_line"] > 60:
+        kids = conn.execute("SELECT start_line,end_line,kind,name,sig FROM symbols WHERE qualname LIKE ? "
+                            "ORDER BY start_line", (f"{sym['qualname']}.%",)).fetchall()
+        source = "\n".join([*src[sym["start_line"] - 1 : min(sym["end_line"], sym["start_line"] + 19)],
+                            f"  # ... ({sym['end_line']-sym['start_line']+1} lines; read Class.method)",
+                            *(f"  L{k['start_line']}-{k['end_line']} [{k['kind']}] {k['name']}{k['sig']}"
+                              for k in kids)])
+    else:
+        source = "\n".join(src[sym["start_line"] - 1 : sym["end_line"]])
+    res: dict = {"symbol": sym, "source": source}
+    if neighbors:
+        res["callers"] = [dict(r) for r in conn.execute(
+            "SELECT s.qualname,s.file,e.line,e.kind,e.confidence FROM edges e JOIN symbols s ON s.id=e.src_id "
+            "WHERE e.dst_id=? ORDER BY s.file,e.line", (sym["id"],))]
+        res["callees"] = [dict(r) for r in conn.execute(
+            "SELECT COALESCE(d.qualname,e.dst_name) AS target,d.file,e.line,e.kind,e.confidence FROM edges e "
+            "LEFT JOIN symbols d ON d.id=e.dst_id WHERE e.src_id=? ORDER BY e.line", (sym["id"],))]
+    return res
 
 
-def build_parser() -> argparse.ArgumentParser:
-    """Build the CLI argument parser."""
-    parser = argparse.ArgumentParser(prog="pyndex", description="Python code graph & MCP server")
-    sub = parser.add_subparsers(dest="command", required=True)
+def query_impact(conn: sqlite3.Connection, symbol: str, depth: int = 3, exact_only: bool = False) -> dict:
+    """Compute cycle-safe multi-hop upstream blast radius for a symbol."""
+    sym, err = resolve_symbol(conn, symbol)
+    if err:
+        return err
+    f = "AND e.confidence='exact'" if exact_only else ""
+    # Track comma-delimited visited IDs so direct and mutual cycles terminate safely.
+    rows = conn.execute(
+        f"WITH RECURSIVE c(n,d,cf,vl,v) AS (SELECT e.src_id,1,e.confidence,e.line,','||?||','||e.src_id||',' FROM "
+        f"edges e WHERE e.dst_id=? {f} UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR e.confidence="
+        f"'candidate' THEN 'candidate' ELSE 'exact' END,e.line,c.v||e.src_id||',' FROM edges e JOIN c ON e.dst_id=c.n "
+        f"WHERE c.d<? {f} AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,s.start_line,MIN(c.d) "
+        f"AS depth,c.vl AS via_line,CASE WHEN MIN(CASE WHEN c.cf='exact' THEN 0 ELSE 1 END)=0 THEN 'exact' ELSE "
+        f"'candidate' END AS confidence FROM c JOIN symbols s ON s.id=c.n GROUP BY s.id ORDER BY depth,s.file,"
+        f"s.start_line", (sym["id"], sym["id"], depth)).fetchall()
+    return {"root": sym, "depth": depth, "exact_only": exact_only, "impacted": [dict(r) for r in rows]}
 
-    p_map = sub.add_parser("map", help="Show architectural skeleton ranked by graph degree")
-    p_map.add_argument("dir", nargs="?", default=".", help="Target repository directory")
-    p_map.add_argument("--top", type=int, default=None, help="Limit to top N symbols by degree")
-    p_map.add_argument("--json", action="store_true", help="Output JSON")
-    return parser
+
+def format_output(cmd: str, data: dict) -> str:
+    """Format query results into compact human-readable text."""
+    if "error" in data:
+        return "\n".join([data["error"], *(f"  - {m['qualname']} ({m['file']}:{m['start_line']})"
+                                           for m in data.get("matches", []))])
+    if cmd == "map":
+        out = [f"{f['path']}  [ERROR: {f['status']}]" if f["status"] != "ok" else "\n".join([
+            f"{f['path']} ({len(syms)} symbols)", *(
+                f"  L{s['start_line']}-{s['end_line']} [{s['kind']}] {s['name']}{s['sig']} (deg={s['degree']})"
+                + (f"  # {s['doc']}" if s["doc"] else "") for s in syms)])
+            for f in data["files"] if f["status"] != "ok" or (syms := data["symbols_by_file"].get(f["path"]))]
+        return "\n".join(out) or "No Python symbols found."
+    if cmd == "read":
+        s = data["symbol"]
+        out = [f"# {s['qualname']} ({s['file']}:{s['start_line']}-{s['end_line']})",
+               *(f"{i:4d} | {ln}" for i, ln in enumerate(data["source"].splitlines(), s["start_line"]))]
+        for lbl, key, arr, tf in [("Callers", "callers", "<-", "qualname"), ("Callees", "callees", "->", "target")]:
+            if key in data:
+                out += [f"{lbl} ({len(data[key])}):", *(f"  {arr} {c[tf]} ({c.get('file') or ''}:{c['line']})"
+                                                       f" [{c['confidence']}]" for c in data[key])]
+        return "\n".join(out)
+    r = data["root"]
+    return "\n".join([f"Impact for {r['qualname']} ({r['file']}:{r['start_line']}) [depth<={data['depth']}]:",
+                      *([f"{'  '*i['depth']}- [{i['confidence']}] {i['qualname']} ({i['file']}:{i['via_line']})"
+                         for i in data["impacted"]] or ["  (no upstream callers)"])])
+
+
+def run_query(cmd: str, root: Path, opts: dict) -> tuple[dict, str]:
+    """Sync repo and execute a graph query, returning (data, formatted_text)."""
+    conn = sync_repo(root)
+    try:
+        data = (query_map(conn, opts.get("top")) if cmd == "map" else
+                query_read(conn, root, opts["symbol"], bool(opts.get("neighbors"))) if cmd == "read" else
+                query_impact(conn, opts["symbol"], int(opts.get("depth") or 3), bool(opts.get("exact_only"))))
+        return data, format_output(cmd, data)
+    finally:
+        conn.close()
 
 
 def main(argv: list[str] | None = None) -> int:
     """CLI entrypoint."""
-    parser = build_parser()
-    args = parser.parse_args(argv)
-    root = Path(args.dir).resolve()
-    if not root.is_dir():
-        print(f"Error: not a directory: {root}", file=sys.stderr)
+    p = argparse.ArgumentParser(prog="pyndex")
+    sub = p.add_subparsers(dest="command", required=True)
+    for name, pos, opts in [
+        ("map", ("dir", {"nargs": "?", "default": "."}), [("--top", {"type": int})]),
+        ("read", ("symbol", {}), [("--dir", {"default": "."}), ("--neighbors", {"action": "store_true"})]),
+        ("impact", ("symbol", {}), [("--dir", {"default": "."}), ("--depth", {"type": int, "default": 3}),
+                                    ("--exact-only", {"action": "store_true"})]),
+    ]:
+        sp = sub.add_parser(name)
+        [sp.add_argument(f, **kw) for f, kw in [pos, *opts]]
+        sp.add_argument("--json", action="store_true")
+    args = p.parse_args(argv)
+    if not (root := Path(args.dir).resolve()).is_dir():
         return 1
-
-    conn = sync_repo(root)
-    try:
-        if args.command == "map":
-            data = query_map(conn, top=args.top)
-            if args.json:
-                print(json.dumps(data, indent=2))
-            else:
-                print(format_map(data))
-            return 0
-    finally:
-        conn.close()
-    return 1
+    data, text = run_query(args.command, root, vars(args))
+    return (print(json.dumps(data, indent=2) if args.json else text) or 0) or (1 if "error" in data else 0)
 
 
 if __name__ == "__main__":
