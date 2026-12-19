@@ -333,6 +333,19 @@ class TestMCPServer(unittest.TestCase):
             callers = [(c["qualname"], c["confidence"]) for c in json.loads(out)["callers"]]
             self.assertIn(("app.outer", "exact"), callers)
 
+    def test_src_layout_strips_leading_src(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            pkg = root / "src" / "mylib"
+            pkg.mkdir(parents=True)
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "core.py").write_text("def greet():\n    return 'hi'\n", encoding="utf-8")
+            (pkg / "cli.py").write_text("from mylib.core import greet\n\ndef run():\n    return greet()\n", encoding="utf-8")
+            code, out = run_cli("read", "mylib.core.greet", "--dir", tmp, "--neighbors", "--json")
+            self.assertEqual(code, 0)
+            callers = [(c["qualname"], c["confidence"]) for c in json.loads(out)["callers"]]
+            self.assertIn(("mylib.cli.run", "exact"), callers)
+
     def test_corrupt_db_fallback_and_missing_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

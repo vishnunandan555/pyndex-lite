@@ -152,7 +152,8 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     if deleted := set(db_files) - set(disk):
         conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in deleted])
     for rel in (dirty := [p for p, meta in disk.items() if db_files.get(p) != meta]):
-        mod = ".".join(p[:-1] if (p := Path(rel).with_suffix("").parts) and p[-1] == "__init__" else p)
+        p = p[1:] if len(p := Path(rel).with_suffix("").parts) > 1 and p[0] == "src" else p
+        mod = ".".join(p[:-1] if p and p[-1] == "__init__" else p)
         status, syms, raw_edges, imports = extract_file(root / rel, mod, Path(rel).name == "__init__.py")
         conn.execute("DELETE FROM files WHERE path=?", (rel,))
         conn.execute("INSERT INTO files VALUES(?,?,?,?,?,?)", (rel, mod, *disk[rel], status, json.dumps(imports)))
@@ -199,7 +200,7 @@ def query_map(conn: sqlite3.Connection, top: int | None = None) -> dict:
 
 
 def query_read(conn: sqlite3.Connection, root: Path, symbol: str, neighbors: bool = False) -> dict:
-    """Read exact source lines of a symbol, outlining oversized classes for agent context."""
+    """Read exact source lines of a symbol."""
     sym, err = resolve_symbol(conn, symbol)
     if err:
         return err

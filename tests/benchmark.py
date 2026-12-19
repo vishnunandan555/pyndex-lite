@@ -58,12 +58,16 @@ def main() -> int:
 
     base_chars, base_s = baseline_search_and_read(target, args.symbol)
     py_chars, py_s = pyndex_workflow(target, args.symbol)
-    reduction = (1.0 - (py_chars / base_chars)) * 100.0 if base_chars else 0.0
+    if base_chars:
+        pct = abs(1.0 - (py_chars / base_chars)) * 100.0
+        delta_str = f"{pct:.1f}% fewer characters" if py_chars <= base_chars else f"{pct:.1f}% more characters"
+    else:
+        delta_str = "0.0% fewer characters"
 
     print(f"Target:   {target} (symbol: {args.symbol})")
     print(f"Baseline: {base_chars:7d} chars (~{base_chars // 4:5d} tokens) in {base_s:.3f}s")
     print(f"Pyndex:   {py_chars:7d} chars (~{py_chars // 4:5d} tokens) in {py_s:.3f}s")
-    print(f"Delta:    {reduction:+.1f}% context reduction")
+    print(f"Delta:    {delta_str}")
     return 0
 
 
