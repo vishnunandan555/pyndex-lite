@@ -1,84 +1,103 @@
 # pyndex-lite
 
-> **Event:** Code Olympics Winter Championship 2026  
-> **Discipline:** **Sprint** (max 300 counted lines, Python 3 standard library only)  
-> **Build Window:** Friday 18 Dec 2026, 18:00 UTC → Monday 21 Dec 2026, 18:00 UTC
+> **Event:** Code Olympics Winter Championship 2026 · **Discipline:** **Sprint** (`299 / 300` counted lines, Python 3.10+ stdlib only)
 
-A zero-dependency, single-file Python code graph & MCP (`2026-07-28`) stdio server built specifically for **AI coding agents**, powered by Python's built-in `ast` and `sqlite3`.
+A zero-dependency, single-file Python code graph & MCP (`2026-07-28`) stdio server built for **AI coding agents**, powered by Python's built-in `ast` and `sqlite3`.
 
-Instead of forcing agents into blind `grep` searches and 500-line file reads, `pyndex.py` builds an incrementally synced symbol and call graph with **honest static resolution**—explicitly tagging every edge as `exact`, `candidate`, or `external`.
+Instead of forcing agents into blind `grep` loops and 500-line file reads, `pyndex.py` maintains a lazy-synced symbol & call graph and tags every edge honestly as `exact`, `candidate`, or `external`.
 
 ---
 
-## Hackathon Rules & Sprint Constraints
+## Measured Agent Impact (Token & Context Reduction)
 
-1. **300-Line Hard Ceiling:** `python3 sprint_count.py` must report **≤ 300 counted lines** across all non-test source files (`299 / 300` currently).
-2. **120-Character Line Limit:** Lines over 120 characters count as `ceil(len / 120)` lines (currently `0` penalty lines).
-3. **Standard Library Only:** Zero third-party packages, zero vendored code, and zero external config/rule files performing program logic (Python 3.10+).
-4. **Free Assets (0 Sprint lines):** Tests (`tests/`, `test_*.py`), `README.md`, `.gitignore`, comments, and Python docstrings. `sprint_count.py` excludes itself.
-5. **Explainability & AI Disclosure:** Every line is explainable by the author, with AI tool usage disclosed below.
+In head-to-head A/B tests, two independent coding agents solved identical architecture, 2-hop blast-radius, and lifecycle analysis tasks—one using standard `rg` + `read_file`, the other using `pyndex.py` only:
+
+* **70–72% less context / token volume** (~4 chars/token): **`~31.3K` vs `~110.5K` chars** on `psf/requests`; **`~27.4K` vs `~91.4K` chars** on `pallets/click`
+* **59–69% fewer tool calls:** **`10` vs `32`** on `requests`; **`12` vs `29`** on `click`
+* **73–75% fewer lines inspected:** **`~751` vs `~3,018`** on `requests`; **`~605` vs `~2,240`** on `click`
+
+| Repository | Mode | Tool Calls | Lines Inspected | Chars Inspected (~Tokens) | Accuracy |
+| :--- | :--- | :---: | :---: | :---: | :--- |
+| **`psf/requests`** (`src/requests`) | Baseline (`rg` + `read_file`) | `32` | `~3,018` | `~110,500` (~27.6k tok) | Complete |
+| | **`pyndex.py` only** | **`10` (-69%)** | **`~751` (-75%)** | **`~31,320` (-72%, ~7.8k tok)** | **Complete** |
+| **`pallets/click`** (`17` files, `12,491` LOC) | Baseline (`rg` + `read_file`) | `29` | `~2,240` | `~91,400` (~22.9k tok) | Complete |
+| | **`pyndex.py` only** | **`12` (-59%)** | **`~605` (-73%)** | **`~27,430` (-70%, ~6.9k tok)** | **Complete** |
 
 ---
 
-## Quickstart & CLI Usage
+## Install & Setup
 
-No installation required—just Python 3.10+ and `pyndex.py`:
+Zero packages to install—only **Python 3.10+** is required.
+
+```bash
+git clone https://github.com/vishnunandan555/pyndex-lite.git
+cd pyndex-lite
+
+# Optional: put `pyndex` on your PATH to run against any repo
+chmod +x pyndex.py
+ln -s "$PWD/pyndex.py" ~/.local/bin/pyndex
+```
+
+### Connect as an MCP `2026-07-28` Server
+
+Add to your agent's `mcp_config.json` (exposes `repo_map`, `repo_read`, and `repo_impact`):
+
+```json
+{
+  "mcpServers": {
+    "pyndex": {
+      "command": "python3",
+      "args": ["/path/to/pyndex-lite/pyndex.py", "mcp", "."]
+    }
+  }
+}
+```
+
+---
+
+## CLI Usage
+
+Every query command auto-syncs the SQLite graph (`.pyndex.db`, or `/tmp/pyndex_<hash>.db` on read-only targets) and supports `--json`:
 
 ```bash
 # 1. Architectural skeleton ranked by graph degree
-python3 pyndex.py map . --top 10
+python3 pyndex.py map /path/to/repo --top 15
 
-# 2. Read exact symbol source lines (+ 1-hop callers/callees; outlines large classes)
-python3 pyndex.py read query_impact --dir . --neighbors
+# 2. Read exact symbol lines + 1-hop callers/callees (outlines classes >60 lines)
+python3 pyndex.py read Session.resolve_redirects --dir /path/to/repo --neighbors
 
-# 3. Cycle-safe multi-hop upstream blast radius
-python3 pyndex.py impact sync_repo --dir . --depth 3
+# 3. Cycle-safe multi-hop upstream blast radius ([exact] vs [candidate])
+python3 pyndex.py impact Session.request --dir /path/to/repo --depth 3
+python3 pyndex.py impact Session.request --dir /path/to/repo --exact-only
 
-# 4. Start the stateless MCP 2026-07-28 stdio server
-python3 pyndex.py mcp .
+# 4. Run stateless MCP 2026-07-28 stdio server
+python3 pyndex.py mcp /path/to/repo
 ```
 
-All query commands (`map`, `read`, `impact`) run lazy auto-sync automatically before querying and support `--json` for machine-readable output.
-
 ---
 
-## Design Decisions
+## Key Design Decisions
 
-* **Agent-Focused Surface (`map`, `read`, `impact`, `mcp`):** Prioritizes the high-ROI primitives agents need while keeping the entire core cleanly under 300 Sprint lines.
-* **SQLite 3-Table Graph (`.pyndex.db` with temp fallback):** `files`, `symbols`, and `edges` with `ON DELETE CASCADE`; automatically falls back to `/tmp/pyndex_<hash>.db` when targeting read-only directories.
-* **Lazy `(mtime_ns, size)` Auto-Sync:** Every CLI/MCP query checks disk timestamps first, skips `@typing.overload` stubs so they never shadow real implementations, records `SyntaxError`/`UnicodeDecodeError` per file without crashing, and re-resolves cross-file edges whenever files change.
+* **Single-File Core (`pyndex.py`):** Eliminates import boilerplate and fits cleanly under the 300-line Sprint cap (`299 / 300`).
+* **Lazy `(mtime_ns, size)` Auto-Sync:** Re-parses only modified/new `.py` files, prunes deleted files via `ON DELETE CASCADE`, skips `@typing.overload` stubs, and records `SyntaxError`/`UnicodeDecodeError` per file without crashing.
 * **Honest Edge Confidence:**
   * `exact` — `self.`/`cls.`/`super().` across enclosing and inherited parent classes, enclosing scopes, explicit/relative imports & aliases, or same-file definitions.
-  * `candidate` — dynamic attribute calls (`obj.method()`) fanned out across non-self repo matches (capped at 8) and explicitly flagged `[candidate]`.
+  * `candidate` — dynamic attribute calls (`obj.method()`) fanned out across up to 8 non-self repo matches.
   * `external` — stdlib, builtins, or third-party calls (`dst_id = NULL`).
-* **Large-Class Outline Protection:** `read` on classes spanning >60 lines returns the class header plus a child-method line index instead of dumping hundreds of lines into agent context.
-* **Cycle-Safe Recursive CTE:** `impact` tracks a comma-delimited visited-ID string (`instr(v, ',' || src_id || ',') = 0`) so direct and mutual recursion terminate cleanly, propagating `candidate` confidence if any hop is `candidate`.
-* **Stateless MCP `2026-07-28` Stdio Server:** Newline-delimited JSON-RPC 2.0 (`server/discover`, `tools/list`, `tools/call` for `repo_map`, `repo_read`, `repo_impact`) with `-32700`, `-32601`, and `-32602` error handling.
+* **Large-Class Outline Protection:** `read` on classes >60 lines returns the class header plus a child-method line index instead of dumping hundreds of lines into agent context.
+* **Cycle-Safe Recursive CTE:** `impact` tracks visited symbol IDs (`instr(v, ',' || src_id || ',') = 0`) so direct and mutual recursion always terminate cleanly.
 
 ---
 
-## Measured Production Benchmarks (Agent A/B Comparison)
+## Verification & Sprint Rules
 
-Tested with two independent coding agents solving identical architecture, 2-hop blast-radius, and lifecycle analysis tasks—one restricted to standard `rg` + `read_file`, the other using `pyndex.py` only:
-
-| Repository | Metric | Baseline (`rg` + `read_file`) | `pyndex.py` Only | Delta |
-| :--- | :--- | :---: | :---: | :---: |
-| **`psf/requests`** (`src/requests`) | Tool calls | `32` | **`10`** | **-69% calls** |
-| | Lines inspected | `~3,018` | **`~751`** | **-75% lines** |
-| | Context inspected | `~110,500` chars | **`~31,320` chars** | **-72% context** |
-| **`pallets/click`** (`17` files, `12,491` LOC) | Tool calls | `29` | **`12`** | **-59% calls** |
-| | Lines inspected | `~2,240` | **`~605`** | **-73% lines** |
-| | Context inspected | `~91,400` chars | **`~27,430` chars** | **-70% context** |
-
----
-
-## Verification
+Built under the **Code Olympics Winter Championship 2026 — Sprint** ruleset (≤ 300 counted lines, ≤ 120 chars/line, Python stdlib only; `tests/`, `README.md`, comments, and docstrings are free):
 
 ```bash
-# Check Sprint line budget (must be <= 300)
+# Verify <= 300 counted lines
 python3 sprint_count.py
 
-# Run full unit & integration test suite (16 tests, includes live MCP subprocess tests)
+# Run full test suite (16 tests: hostile inputs, cycles, @overload, super(), live MCP)
 python3 -m unittest discover -s tests -v
 ```
 
@@ -86,11 +105,11 @@ python3 -m unittest discover -s tests -v
 
 ## Known Limitations
 
-* **Static Python AST only:** Dynamic dispatch (`getattr`, monkey-patching, closures returned at runtime, `import *`) cannot be resolved statically and is tagged `candidate` or `external`.
-* **Candidate name collisions:** Common dynamic method names (e.g., `.get()`, `.invoke()`) can create `[candidate]` links across unrelated classes; use `--exact-only` on `impact` to filter to statically certain call paths.
+* **Static Python AST only:** Dynamic dispatch (`getattr`, monkey-patching, runtime-returned closures, `import *`) cannot be resolved statically and is tagged `candidate` or `external`.
+* **Candidate name collisions:** Common method names (e.g. `.get()`, `.invoke()`) can create `[candidate]` edges across unrelated classes; use `--exact-only` on `impact` for strict static paths.
 
 ---
 
 ## AI Tool Usage Disclosure
 
-*Built with AI coding assistance for planning, implementation, iterative real-repo benchmarking, refactoring under the 300-line Sprint cap, and test generation; all architecture decisions, edge-confidence semantics, and final code were reviewed and verified by the author.*
+*Built with AI coding assistance for planning, implementation, real-repo A/B benchmarking, refactoring under the 300-line Sprint cap, and test generation; all architecture decisions, edge-confidence semantics, and final code were reviewed and verified by the author.*
