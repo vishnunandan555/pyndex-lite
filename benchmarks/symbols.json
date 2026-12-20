@@ -1,0 +1,801 @@
+{
+  "requests": [
+    {
+      "name": "create_cookie",
+      "qual": "create_cookie",
+      "file": "cookies.py",
+      "line": 494,
+      "call_sites": 3,
+      "ref_callers": [
+        "cookiejar_from_dict",
+        "morsel_to_cookie",
+        "set"
+      ]
+    },
+    {
+      "name": "select_proxy",
+      "qual": "select_proxy",
+      "file": "utils.py",
+      "line": 885,
+      "call_sites": 3,
+      "ref_callers": [
+        "get_connection",
+        "get_connection_with_tls_context",
+        "request_url"
+      ]
+    },
+    {
+      "name": "extract_cookies_to_jar",
+      "qual": "extract_cookies_to_jar",
+      "file": "cookies.py",
+      "line": 135,
+      "call_sites": 6,
+      "ref_callers": [
+        "build_response",
+        "handle_401",
+        "resolve_redirects",
+        "send"
+      ]
+    },
+    {
+      "name": "set",
+      "qual": "RequestsCookieJar.set",
+      "file": "cookies.py",
+      "line": 229,
+      "call_sites": 3,
+      "ref_callers": [
+        "__setitem__",
+        "create_cookie"
+      ]
+    },
+    {
+      "name": "merge_cookies",
+      "qual": "merge_cookies",
+      "file": "cookies.py",
+      "line": 604,
+      "call_sites": 3,
+      "ref_callers": [
+        "prepare_request",
+        "resolve_redirects"
+      ]
+    },
+    {
+      "name": "has_read",
+      "qual": "has_read",
+      "file": "_types.py",
+      "line": 32,
+      "call_sites": 3,
+      "ref_callers": [
+        "_encode_files",
+        "_encode_params",
+        "prepare_body"
+      ]
+    },
+    {
+      "name": "prepare_cookies",
+      "qual": "PreparedRequest.prepare_cookies",
+      "file": "models.py",
+      "line": 699,
+      "call_sites": 3,
+      "ref_callers": [
+        "handle_401",
+        "prepare",
+        "resolve_redirects"
+      ]
+    },
+    {
+      "name": "merge_setting",
+      "qual": "merge_setting",
+      "file": "sessions.py",
+      "line": 76,
+      "call_sites": 8,
+      "ref_callers": [
+        "merge_environment_settings",
+        "merge_hooks",
+        "prepare_request"
+      ]
+    },
+    {
+      "name": "set_cookie",
+      "qual": "RequestsCookieJar.set_cookie",
+      "file": "cookies.py",
+      "line": 382,
+      "call_sites": 6,
+      "ref_callers": [
+        "_copy_cookie_jar",
+        "cookiejar_from_dict",
+        "merge_cookies",
+        "set",
+        "set_cookie",
+        "update"
+      ]
+    },
+    {
+      "name": "register_hook",
+      "qual": "RequestHooksMixin.register_hook",
+      "file": "models.py",
+      "line": 257,
+      "call_sites": 4,
+      "ref_callers": [
+        "__call__",
+        "__init__",
+        "prepare_hooks"
+      ]
+    }
+  ],
+  "click": [
+    {
+      "name": "get_best_encoding",
+      "qual": "get_best_encoding",
+      "file": "_compat.py",
+      "line": 51,
+      "call_sites": 3,
+      "ref_callers": [
+        "_make_text_stream",
+        "_tempfilepager"
+      ]
+    },
+    {
+      "name": "format_filename",
+      "qual": "format_filename",
+      "file": "utils.py",
+      "line": 395,
+      "call_sites": 9,
+      "ref_callers": [
+        "__init__",
+        "__repr__",
+        "convert"
+      ]
+    },
+    {
+      "name": "get_short_help_str",
+      "qual": "Command.get_short_help_str",
+      "file": "core.py",
+      "line": 1258,
+      "call_sites": 3,
+      "ref_callers": [
+        "format_commands",
+        "shell_complete"
+      ]
+    },
+    {
+      "name": "strip_ansi",
+      "qual": "strip_ansi",
+      "file": "_compat.py",
+      "line": 491,
+      "call_sites": 5,
+      "ref_callers": [
+        "_readline_prompt",
+        "echo",
+        "term_len",
+        "unstyle",
+        "write"
+      ]
+    },
+    {
+      "name": "get_params",
+      "qual": "Command.get_params",
+      "file": "core.py",
+      "line": 1138,
+      "call_sites": 8,
+      "ref_callers": [
+        "_parse_args",
+        "_resolve_incomplete",
+        "collect_usage_pieces",
+        "command_path",
+        "format_arguments",
+        "format_options",
+        "shell_complete",
+        "to_info_dict"
+      ]
+    },
+    {
+      "name": "clear",
+      "qual": "clear",
+      "file": "termui.py",
+      "line": 602,
+      "call_sites": 4,
+      "ref_callers": [
+        "_assign_args",
+        "_scan_tokens"
+      ]
+    },
+    {
+      "name": "fileno",
+      "qual": "_NamedTextIOWrapper.fileno",
+      "file": "testing.py",
+      "line": 216,
+      "call_sites": 6,
+      "ref_callers": [
+        "_get_windows_console_stream",
+        "_is_console",
+        "fileno",
+        "start"
+      ]
+    },
+    {
+      "name": "section",
+      "qual": "HelpFormatter.section",
+      "file": "formatting.py",
+      "line": 283,
+      "call_sites": 3,
+      "ref_callers": [
+        "format_arguments",
+        "format_commands",
+        "format_options"
+      ]
+    },
+    {
+      "name": "term_len",
+      "qual": "term_len",
+      "file": "_compat.py",
+      "line": 536,
+      "call_sites": 13,
+      "ref_callers": [
+        "_wrap_chunks",
+        "measure_table",
+        "render_progress",
+        "wrap_text",
+        "write_dl",
+        "write_usage"
+      ]
+    },
+    {
+      "name": "update",
+      "qual": "ProgressBar.update",
+      "file": "_termui_impl.py",
+      "line": 318,
+      "call_sites": 11,
+      "ref_callers": [
+        "_build_opt_tables",
+        "_parse_args",
+        "edit_files",
+        "generator",
+        "invoke",
+        "list_commands",
+        "make_env",
+        "process_value",
+        "to_info_dict"
+      ]
+    }
+  ],
+  "httpx": [
+    {
+      "name": "build_request",
+      "qual": "BaseClient.build_request",
+      "file": "_client.py",
+      "line": 340,
+      "call_sites": 4,
+      "ref_callers": [
+        "request",
+        "stream"
+      ]
+    },
+    {
+      "name": "map_httpcore_exceptions",
+      "qual": "map_httpcore_exceptions",
+      "file": "_transports/default.py",
+      "line": 96,
+      "call_sites": 6,
+      "ref_callers": [
+        "__aexit__",
+        "__aiter__",
+        "__exit__",
+        "__iter__",
+        "handle_async_request",
+        "handle_request"
+      ]
+    },
+    {
+      "name": "digest",
+      "qual": "DigestAuth._build_auth_header.digest",
+      "file": "_auth.py",
+      "line": 260,
+      "call_sites": 4,
+      "ref_callers": [
+        "_build_auth_header"
+      ]
+    },
+    {
+      "name": "encode_content",
+      "qual": "encode_content",
+      "file": "_content.py",
+      "line": 107,
+      "call_sites": 3,
+      "ref_callers": [
+        "encode_request",
+        "encode_response"
+      ]
+    },
+    {
+      "name": "to_bytes",
+      "qual": "to_bytes",
+      "file": "_utils.py",
+      "line": 79,
+      "call_sites": 10,
+      "ref_callers": [
+        "__init__",
+        "_build_auth_header",
+        "get_length",
+        "render_data"
+      ]
+    },
+    {
+      "name": "extract_cookies",
+      "qual": "Cookies.extract_cookies",
+      "file": "_models.py",
+      "line": 1101,
+      "call_sites": 4,
+      "ref_callers": [
+        "_send_single_request",
+        "cookies",
+        "extract_cookies"
+      ]
+    },
+    {
+      "name": "primitive_value_to_str",
+      "qual": "primitive_value_to_str",
+      "file": "_utils.py",
+      "line": 15,
+      "call_sites": 6,
+      "ref_callers": [
+        "__init__",
+        "add",
+        "encode_urlencoded_data",
+        "set"
+      ]
+    },
+    {
+      "name": "unquote",
+      "qual": "unquote",
+      "file": "_utils.py",
+      "line": 91,
+      "call_sites": 5,
+      "ref_callers": [
+        "_parse_challenge",
+        "fragment",
+        "password",
+        "path",
+        "username"
+      ]
+    },
+    {
+      "name": "request_context",
+      "qual": "request_context",
+      "file": "_exceptions.py",
+      "line": 365,
+      "call_sites": 12,
+      "ref_callers": [
+        "_send_single_request",
+        "aclose",
+        "aiter_bytes",
+        "aiter_lines",
+        "aiter_raw",
+        "aiter_text",
+        "close",
+        "iter_bytes",
+        "iter_lines",
+        "iter_raw",
+        "iter_text"
+      ]
+    },
+    {
+      "name": "quote",
+      "qual": "quote",
+      "file": "_urlparse.py",
+      "line": 497,
+      "call_sites": 7,
+      "ref_callers": [
+        "encode_host",
+        "urlparse"
+      ]
+    }
+  ],
+  "rich": [
+    {
+      "name": "move_cursor_to_column",
+      "qual": "LegacyWindowsTerm.move_cursor_to_column",
+      "file": "_win32_console.py",
+      "line": 526,
+      "call_sites": 3,
+      "ref_callers": [
+        "legacy_windows_render"
+      ]
+    },
+    {
+      "name": "measure",
+      "qual": "Console.measure",
+      "file": "console.py",
+      "line": 1271,
+      "call_sites": 3,
+      "ref_callers": [
+        "__rich_console__",
+        "__rich_measure__"
+      ]
+    },
+    {
+      "name": "map",
+      "qual": "Layout.map",
+      "file": "layout.py",
+      "line": 184,
+      "call_sites": 5,
+      "ref_callers": [
+        "_parse_version",
+        "_split_text",
+        "readlines"
+      ]
+    },
+    {
+      "name": "to_repr",
+      "qual": "traverse.to_repr",
+      "file": "pretty.py",
+      "line": 585,
+      "call_sites": 3,
+      "ref_callers": [
+        "_traverse"
+      ]
+    },
+    {
+      "name": "stylize_before",
+      "qual": "Text.stylize_before",
+      "file": "text.py",
+      "line": 471,
+      "call_sites": 3,
+      "ref_callers": [
+        "__rich_console__",
+        "_apply_stylized_ranges"
+      ]
+    },
+    {
+      "name": "GetStdHandle",
+      "qual": "GetStdHandle",
+      "file": "_win32_console.py",
+      "line": 78,
+      "call_sites": 3,
+      "ref_callers": [
+        "__init__"
+      ]
+    },
+    {
+      "name": "leave_style",
+      "qual": "MarkdownContext.leave_style",
+      "file": "markdown.py",
+      "line": 507,
+      "call_sites": 7,
+      "ref_callers": [
+        "__rich_console__",
+        "on_leave"
+      ]
+    },
+    {
+      "name": "ratio_resolve",
+      "qual": "ratio_resolve",
+      "file": "_ratio.py",
+      "line": 14,
+      "call_sites": 3,
+      "ref_callers": [
+        "divide"
+      ]
+    },
+    {
+      "name": "add_cell",
+      "qual": "Table.add_row.add_cell",
+      "file": "table.py",
+      "line": 430,
+      "call_sites": 3,
+      "ref_callers": [
+        "add_row"
+      ]
+    },
+    {
+      "name": "grid",
+      "qual": "Table.grid",
+      "file": "table.py",
+      "line": 243,
+      "call_sites": 9,
+      "ref_callers": [
+        "__call__",
+        "__rich_console__",
+        "_render",
+        "make_tasks_table",
+        "make_test_card",
+        "render",
+        "render_scope",
+        "summary"
+      ]
+    }
+  ],
+  "pytest": [
+    {
+      "name": "get_lock_path",
+      "qual": "get_lock_path",
+      "file": "pathlib.py",
+      "line": 69,
+      "call_sites": 4,
+      "ref_callers": [
+        "_rm_rf_lock_last",
+        "create_cleanup_lock",
+        "ensure_deletable",
+        "maybe_delete_a_numbered_dir"
+      ]
+    },
+    {
+      "name": "read_text",
+      "qual": "LocalPath.read_text",
+      "file": "_py/path.py",
+      "line": 367,
+      "call_sites": 3,
+      "ref_callers": [
+        "_is_editable_install",
+        "_parse_toml_file",
+        "collect"
+      ]
+    },
+    {
+      "name": "remove",
+      "qual": "LocalPath.remove",
+      "file": "_py/path.py",
+      "line": 596,
+      "call_sites": 12,
+      "ref_callers": [
+        "_check_exceptions",
+        "_format",
+        "_safe_repr",
+        "_unconfigure_python_path",
+        "make_numbered_dir",
+        "move",
+        "pytest_runtest_logreport",
+        "try_remove_lockfile",
+        "undo"
+      ]
+    },
+    {
+      "name": "compile",
+      "qual": "Expression.compile",
+      "file": "mark/expression.py",
+      "line": 331,
+      "call_sites": 18,
+      "ref_callers": [
+        "__init__",
+        "_init_checker_class",
+        "_parse_expression",
+        "_rewrite_test",
+        "compile",
+        "evaluate_condition",
+        "importorskip",
+        "parse_warning_filter"
+      ]
+    },
+    {
+      "name": "pformat",
+      "qual": "PrettyPrinter.pformat",
+      "file": "_io/pprint.py",
+      "line": 97,
+      "call_sites": 10,
+      "ref_callers": [
+        "__init__",
+        "_compare_eq_cls",
+        "_compare_eq_mapping",
+        "_format_extra_items",
+        "cacheshow",
+        "found_str",
+        "pformat_lines",
+        "safeformat"
+      ]
+    },
+    {
+      "name": "call_and_report",
+      "qual": "call_and_report",
+      "file": "runner.py",
+      "line": 236,
+      "call_sites": 3,
+      "ref_callers": [
+        "runtestprotocol"
+      ]
+    },
+    {
+      "name": "copymode",
+      "qual": "copymode",
+      "file": "_py/path.py",
+      "line": 1437,
+      "call_sites": 3,
+      "ref_callers": [
+        "copy",
+        "copymode"
+      ]
+    },
+    {
+      "name": "findsource",
+      "qual": "findsource",
+      "file": "_code/source.py",
+      "line": 128,
+      "call_sites": 3,
+      "ref_callers": [
+        "findsource",
+        "fullsource",
+        "getfslineno"
+      ]
+    },
+    {
+      "name": "copy",
+      "qual": "LocalPath.copy",
+      "file": "_py/path.py",
+      "line": 834,
+      "call_sites": 16,
+      "ref_callers": [
+        "__repr__",
+        "_pprint_mappingproxy",
+        "_report_to_json",
+        "_repr",
+        "_validate_args",
+        "copy_example",
+        "eval",
+        "move",
+        "parse",
+        "popen",
+        "reorder_items_atscope",
+        "setmulti"
+      ]
+    },
+    {
+      "name": "gen",
+      "qual": "Visitor.gen",
+      "file": "_py/path.py",
+      "line": 153,
+      "call_sites": 3,
+      "ref_callers": [
+        "gen",
+        "visit"
+      ]
+    }
+  ],
+  "flask": [
+    {
+      "name": "add_template_filter",
+      "qual": "App.add_template_filter",
+      "file": "sansio/app.py",
+      "line": 700,
+      "call_sites": 3,
+      "ref_callers": [
+        "decorator",
+        "register_template_filter",
+        "template_filter"
+      ]
+    },
+    {
+      "name": "open",
+      "qual": "FlaskClient.open",
+      "file": "testing.py",
+      "line": 204,
+      "call_sites": 10,
+      "ref_callers": [
+        "from_file",
+        "from_pyfile",
+        "open",
+        "open_instance_resource",
+        "open_resource",
+        "shell_command"
+      ]
+    },
+    {
+      "name": "add_template_test",
+      "qual": "App.add_template_test",
+      "file": "sansio/app.py",
+      "line": 757,
+      "call_sites": 3,
+      "ref_callers": [
+        "decorator",
+        "register_template_test",
+        "template_test"
+      ]
+    },
+    {
+      "name": "raise_any",
+      "qual": "_CollectErrors.raise_any",
+      "file": "helpers.py",
+      "line": 676,
+      "call_sites": 3,
+      "ref_callers": [
+        "do_teardown_appcontext",
+        "do_teardown_request",
+        "pop"
+      ]
+    },
+    {
+      "name": "send_from_directory",
+      "qual": "send_from_directory",
+      "file": "helpers.py",
+      "line": 543,
+      "call_sites": 3,
+      "ref_callers": [
+        "send_from_directory",
+        "send_static_file"
+      ]
+    },
+    {
+      "name": "ensure_sync",
+      "qual": "Flask.ensure_sync",
+      "file": "app.py",
+      "line": 1108,
+      "call_sites": 14,
+      "ref_callers": [
+        "as_view",
+        "dispatch_request",
+        "do_teardown_appcontext",
+        "do_teardown_request",
+        "handle_exception",
+        "handle_http_exception",
+        "handle_user_exception",
+        "preprocess_request",
+        "process_response",
+        "update_template_context",
+        "wrapper"
+      ]
+    },
+    {
+      "name": "load_app",
+      "qual": "ScriptInfo.load_app",
+      "file": "cli.py",
+      "line": 333,
+      "call_sites": 4,
+      "ref_callers": [
+        "decorator",
+        "get_command",
+        "list_commands",
+        "run_command"
+      ]
+    },
+    {
+      "name": "get_debug_flag",
+      "qual": "get_debug_flag",
+      "file": "helpers.py",
+      "line": 28,
+      "call_sites": 4,
+      "ref_callers": [
+        "load_app",
+        "make_config",
+        "run",
+        "run_command"
+      ]
+    },
+    {
+      "name": "copy",
+      "qual": "AppContext.copy",
+      "file": "ctx.py",
+      "line": 355,
+      "call_sites": 5,
+      "ref_callers": [
+        "open",
+        "register",
+        "update_template_context",
+        "wrapper"
+      ]
+    },
+    {
+      "name": "setdefault",
+      "qual": "_AppCtxGlobals.setdefault",
+      "file": "ctx.py",
+      "line": 93,
+      "call_sites": 23,
+      "ref_callers": [
+        "__init__",
+        "add_url_rule",
+        "after_app_request",
+        "after_request",
+        "app_context_processor",
+        "app_url_defaults",
+        "app_url_value_preprocessor",
+        "before_app_request",
+        "before_request",
+        "dump",
+        "dumps",
+        "group",
+        "response",
+        "run",
+        "setdefault",
+        "teardown_app_request",
+        "teardown_request"
+      ]
+    }
+  ]
+}

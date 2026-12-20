@@ -124,29 +124,12 @@ python3 sprint_count.py
 # Run full test suite (18 tests: hostile inputs, cycles, re-exports, nested calls, src/ layout, super(), live MCP)
 python3 -m unittest discover -s tests -v
 
-# Run the built-in benchmark on the offline fixture (0 Sprint lines)
-python3 tests/benchmark.py
-
-# Fetch pinned benchmark targets (numbers below depend on these exact commits)
-git clone --no-checkout https://github.com/psf/requests.git .bench/requests && git -C .bench/requests fetch --depth 1 origin 76dfda3dbbe33933fa68700320ad889a3b97aa6a && git -C .bench/requests checkout 76dfda3dbbe33933fa68700320ad889a3b97aa6a
-git clone --no-checkout https://github.com/pallets/click.git .bench/click && git -C .bench/click fetch --depth 1 origin 656c391b60c93f2cb052967f7e9c66a8d678900d && git -C .bench/click checkout 656c391b60c93f2cb052967f7e9c66a8d678900d
-
-# Benchmark pyndex vs. grep with +/-15 lines context
-python3 tests/benchmark.py --dir .bench/requests/src/requests --symbol Session.request
-python3 tests/benchmark.py --dir .bench/click/src/click --symbol Command.invoke
+# Reproducible 6-repo + Django scale benchmark (see benchmarks/RESULTS.md)
+python3 tests/benchmark_suite.py --fetch
+python3 tests/benchmark_suite.py
 ```
 
-Measured `tests/benchmark.py` results (numbers depend on the pinned commits above):
-* **`psf/requests` (`76dfda3`, `Session.request`):** `9,820` vs `90,677` chars (**89.2% fewer characters**, `0.108s` vs `0.004s`)
-* **`pallets/click` (`656c391`, `Command.invoke`):** `4,542` vs `32,090` chars (**85.8% fewer characters**, `0.135s` vs `0.007s`)
-* **`tests/fixtures/sample_app` (`verify_token`):** `1,122` vs `578` chars (**94.1% more characters**, `0.101s` vs `0.000s`)
-
-Benchmark caveats:
-* The baseline is `grep` (`\b<short_symbol>\b`) with `±15` lines of context per hit.
-* It measures output size, not answer quality.
-* `pyndex` also returns callers/callees that `grep` cannot.
-* `pyndex` is slower in wall time because it indexes first.
-* `pyndex` is larger on tiny repos because of fixed CLI formatting overhead.
+See [benchmarks/RESULTS.md](benchmarks/RESULTS.md) for the deterministic 60-symbol benchmark (median **84.8%** fewer chars on `read --neighbors`, **99.0%** fewer on `impact --depth 2`, **78.4%** depth-1 recall, **93.3%** precision, `0/60` losses vs `±15`-line grep) and [benchmark/08-benchmark-recap.md](benchmark/08-benchmark-recap.md) for the 7-repo live two-agent A/B study (**-85.4%** `read_file` calls, **-11.9%** inspected lines).
 
 ---
 
