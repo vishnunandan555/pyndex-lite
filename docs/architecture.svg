@@ -5,7 +5,7 @@
     </marker>
   </defs>
   <rect width="920" height="310" rx="14" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
-  <text x="30" y="34" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" font-weight="700">How pyndex-lite Works — Single File · Python 3.10+ Stdlib Only · 296 Counted Lines</text>
+  <text x="30" y="34" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" font-weight="700">How pyndex-lite Works: Single File · Python 3.10+ Stdlib Only · 296 Counted Lines</text>
 
   <!-- Step 1 -->
   <rect x="30" y="88" width="155" height="96" rx="10" fill="#161b22" stroke="#58a6ff" stroke-width="1.5"/>

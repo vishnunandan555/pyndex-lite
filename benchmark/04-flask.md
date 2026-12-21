@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents accurately mapped Flask 3.2's sans-IO split (`src/flask/sansio/scaffold.py`, `app.py`, `blueprints.py`), unified `AppContext` (`src/flask/ctx.py`, replacing `RequestContext`), `ContextVar`-backed `LocalProxy` globals, and the full WSGI + Click CLI dispatch paths. The Pyndex agent needed only **2 `read_file` calls** (vs. **19** for the Standard agent).
 
-### Test 2 — Bugs & Edge Cases Found (Pyndex: 5, Standard: 7)
+### Test 2: Bugs & Edge Cases Found (Pyndex: 5, Standard: 7)
 - **Shared findings (2):**
   1. `stream_with_context` omits `ctx.has_request` check and breaks `ContextVar.reset` across threads/contexts (`src/flask/helpers.py:124-149`).
   2. `_CollectErrors` suppresses `BaseException`s and produces nested `ExceptionGroup`s across `do_teardown_request`, `do_teardown_appcontext`, and `AppContext.pop` (`src/flask/helpers.py:654-679`, `src/flask/ctx.py:482-504`).

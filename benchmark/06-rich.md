@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents mapped `Console`, `ConsoleOptions`, `RichCast` (`__rich__`), `ConsoleRenderable` (`__rich_console__`), `Measurement` (`__rich_measure__`), `Segment`, `Text`, `Style`, `Live`, and the full `Console.print` → `_collect_renderables` → `render` → `_write_buffer` pipeline. The Pyndex agent used **2 `read_file` calls** vs. **19** for the Standard agent.
 
-### Test 2 — Bugs & Edge Cases Found (Pyndex: 7, Standard: 9)
+### Test 2: Bugs & Edge Cases Found (Pyndex: 7, Standard: 9)
 - **Shared findings (4):**
   1. `ZeroDivisionError` & `IndexError` in `rich/cells.py:_split_text` when `cell_length == 0` or `cell_position > cell_length`.
   2. `rich/cells.py:set_cell_size` single-cell fast path runs before `if total <= 0`, breaking negative `total` (and `Text.truncate(0, overflow="ellipsis")`).

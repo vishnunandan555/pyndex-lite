@@ -460,7 +460,7 @@ def write_markdown_report(res: dict) -> None:
             lines.append(
                 f"- `{w['qual']}` ({w['call_sites']} sites): T2 **{t2['red_b1']}%** "
                 f"({t2['tool_chars']} vs {t2['b1_chars']} B1 chars), recall {q['recall']:.0%} "
-                f"({q['found_all']} found vs {q['ref']} ref) — *{reason}*"
+                f"({q['found_all']} found vs {q['ref']} ref): *{reason}*"
             )
         lines.append("")
 

@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents mapped `PytestPluginManager`, `Config`, `Node`/`Collector`/`Item`, `Session`/`FSHookProxy`, `SetupState`/`CallInfo`, and `FixtureManager`/`FixtureDef`, tracing the full startup → collection → `runtestprotocol` (`setup`/`call`/`teardown`) → `wrap_session` shutdown lifecycle. The Pyndex agent used **2 `read_file` calls** vs. **27** for the Standard agent, and ran **15.2% faster** (`89.0s` vs `105.0s`) with **19.8% fewer total LLM input tokens**.
 
-### Test 2 — Bugs & Edge Cases Found (Pyndex: 3, Standard: 6)
+### Test 2: Bugs & Edge Cases Found (Pyndex: 3, Standard: 6)
 - **Shared findings (2):**
   1. Fixture finalizers / `pytest_fixture_post_finalizer` leaked when `pytest_fixture_setup` fails before setting `cached_result` or raises a non-`TEST_OUTCOME` `BaseException` (`src/_pytest/fixtures.py:1215-1238, 1297-1313, 1391-1424`).
   2. `SetupState.teardown_exact` aborts remaining node finalizers on non-`TEST_OUTCOME` `BaseException` (`src/_pytest/runner.py:572-605`).

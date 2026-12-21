@@ -18,7 +18,7 @@ Powered strictly by Python's built-in `ast` and `sqlite3` (`296` counted lines u
 
 When an AI coding agent explores an unfamiliar Python repository with text search (`grep` + `read_file`), common method names like `.get()`, `.request()`, or `.invoke()` return dozens of false-positive hits and force the agent to load thousands of surrounding lines into context.
 
-`pyndex.py` indexes the repository once into a local SQLite call graph (`.pyndex.db`), keeps it lazily up to date via `(mtime_ns, size)`, and tags every dependency honestly as **`exact`**, **`candidate`**, or **`external`**—all in one self-contained Python file with zero packages to install.
+`pyndex.py` indexes the repository once into a local SQLite call graph (`.pyndex.db`), keeps it lazily up to date via `(mtime_ns, size)`, and tags every dependency honestly as **`exact`**, **`candidate`**, or **`external`**, all in one self-contained Python file with zero packages to install.
 
 ---
 
@@ -56,7 +56,7 @@ We evaluated `pyndex.py` across **7 repositories** using two complementary bench
 | **`Textualize/rich`** (`7d14833`) | 100 | 38,348 | `0.468s` / `0.195s` | **82.7%** | **99.5%** | `0/10` | `82.5%` / `90.0%` |
 | **`pytest-dev/pytest`** (`eb4ba9c`) | 78 | 40,189 | `1.117s` / `0.758s` | **87.5%** | **99.4%** | `0/10` | `47.9%` / `90.0%` *(hooks)* |
 | **`pallets/flask`** (`49943b5`) | 24 | 9,566 | `0.138s` / `0.056s` | **81.9%** | **99.3%** | `0/10` | `76.1%` / `90.0%` |
-| **`django/django`** (`75c3564`, stress) | 909 | 166,718 | `27.562s` / `25.993s` | — | — | — | — |
+| **`django/django`** (`75c3564`, stress) | 909 | 166,718 | `27.562s` / `25.993s` | n/a | n/a | n/a | n/a |
 | **Overall (60 symbols)** | **261** | **115,755** | **`0.12s–1.12s` cold** | **84.8%** *(98.6% vs B2)* | **99.0%** *(99.9% vs B2)* | **0/60 (0%)** | **78.4% / 93.3%** |
 
 ### Live 7-Repo Agent A/B Study ([benchmark/08-benchmark-recap.md](benchmark/08-benchmark-recap.md))
@@ -64,13 +64,17 @@ We evaluated `pyndex.py` across **7 repositories** using two complementary bench
 * **85.4% fewer raw `read_file` calls:** `3.00` vs `20.57` per repo (`21` vs `144` total across `pyndex-lite`, `requests`, `click`, `flask`, `httpx`, `rich`, `pytest`).
 * **11.9% fewer inspected output lines:** `2,756` vs `3,130` lines per repo (`19,295` vs `21,912` total).
 * **Complementary bug discovery:** Pyndex-guided traversal uncovered graph-discovered issues missed by standard exploration (`50` vs `54` total bugs found with low overlap).
-* **Honest trade-off on open-ended whole-repo audits:** While targeted tasks (`T1`/`T2`) save **85–99%** context with `0/60` losses, open-ended whole-repo bug hunts took more CLI turns (`48.7` vs `28.4`) and printed `+13.4%` more raw characters (`135.7k` vs `119.7k`)—mainly because staying under the 300-line Sprint cap meant dropping `>60`-line class outlines and `@overload` filtering, and dynamic `.method()` calls fan out as `[candidate]`.
+* **Honest trade-off on open-ended whole-repo audits:** While targeted tasks (`T1`/`T2`) save **85–99%** context with `0/60` losses, open-ended whole-repo bug hunts took more CLI turns (`48.7` vs `28.4`) and printed `+13.4%` more raw characters (`135.7k` vs `119.7k`), mainly because staying under the 300-line Sprint cap meant dropping `>60`-line class outlines and `@overload` filtering, and dynamic `.method()` calls fan out as `[candidate]`.
+
+### What this means
+
+In practice, when an agent knows which symbol or change it is investigating, `pyndex` cuts the context fed into the model by roughly **85–99%** (and cuts raw file reads by **85.4%**), saving substantial token cost on targeted navigation and blast-radius checks. On broad, open-ended whole-repo audits, those savings shrink or reverse (`+13.4%` output chars / `+19.1%` total LLM tokens across our 7-repo test) because of extra CLI turns, `[candidate]` noise on common method names, and Sprint's 300-line cuts, so `pyndex` works best as a fast structural navigator paired with targeted `Class.method` slices rather than a replacement for every read.
 
 ---
 
 ## Try It in 10 Seconds
 
-Zero installation—clone and run `pyndex.py` on this repository itself:
+Zero installation: clone and run `pyndex.py` on this repository itself:
 
 ```bash
 git clone https://github.com/vishnunandan555/pyndex-lite.git
@@ -115,7 +119,7 @@ Callees (15):
 
 ## Install & Connect via MCP
 
-Python **3.10+** stdlib only—no `pip install`, no external binaries, no background daemon:
+Python **3.10+** stdlib only: no `pip install`, no external binaries, no background daemon:
 
 ```bash
 # Optional: expose `pyndex` on PATH to query any repository
@@ -161,9 +165,9 @@ python3 pyndex.py mcp /abs/path/to/repo
 * **Single-File Core (`pyndex.py`):** Fits cleanly under the 300-line Sprint cap (`296 / 300` counted lines) with zero third-party dependencies.
 * **Lazy `(mtime_ns, size)` Auto-Sync:** Re-parses only modified or new `.py` files, prunes deleted files via `ON DELETE CASCADE`, and logs `SyntaxError`/`UnicodeDecodeError` per file without crashing.
 * **Honest Edge Confidence:**
-  * `exact` — `self.`/`cls.`/`super().` across enclosing and inherited parent classes, enclosing scopes, explicit/relative imports (including 1-level re-exports) & aliases, or same-file definitions.
-  * `candidate` — dynamic attribute calls (`obj.method()`) fanned out across up to 8 non-self repo matches.
-  * `external` — not resolved to an indexed repo symbol (stdlib, third-party, builtins, or an unresolved repo call; `dst_id = NULL`).
+  * `exact`: `self.`/`cls.`/`super().` across enclosing and inherited parent classes, enclosing scopes, explicit/relative imports (including 1-level re-exports) & aliases, or same-file definitions.
+  * `candidate`: dynamic attribute calls (`obj.method()`) fanned out across up to 8 non-self repo matches.
+  * `external`: not resolved to an indexed repo symbol (stdlib, third-party, builtins, or an unresolved repo call; `dst_id = NULL`).
 * **Cycle-Safe Recursive CTE:** `impact` tracks visited symbol IDs (`instr(v, ',' || src_id || ',') = 0`) so direct and mutual recursion always terminate cleanly.
 
 **Related tools:** Unlike multi-file or third-party-dependency graph tools (`graphlens-mcp`, `cgraphy`, and the *RepoGraph* paper), `pyndex-lite` is stdlib-only, one file, and 296 counted lines.

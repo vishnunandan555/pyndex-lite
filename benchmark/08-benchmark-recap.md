@@ -6,7 +6,7 @@ This folder (`benchmark/`) and [`benchmarks/RESULTS.md`](../benchmarks/RESULTS.m
 
 ---
 
-## Part A — Live Two-Agent A/B Study (7 Repositories)
+## Part A: Live Two-Agent A/B Study (7 Repositories)
 
 | Repository | Mode | Tool Calls | `read_file` Calls | Tool Output Chars (~Tok) | Tool Output Lines | LLM Total Input Tok | Wall Time | Bugs Found |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | :---: |
@@ -32,7 +32,7 @@ This folder (`benchmark/`) and [`benchmarks/RESULTS.md`](../benchmarks/RESULTS.m
 
 ---
 
-## Part B — Deterministic 60-Symbol Suite (`benchmarks/RESULTS.md`)
+## Part B: Deterministic 60-Symbol Suite (`benchmarks/RESULTS.md`)
 
 Across **60** randomly sampled single-definition symbols (`3–25` call sites) in `requests`, `click`, `httpx`, `rich`, `pytest`, and `flask`:
 - **T1 (`read --neighbors`) vs B1 (`±15`-line grep):** median **84.8%** fewer characters (mean `77.3%`, min `1.0%`, max `97.4%`), **0/60 (0.0%) losses**.
@@ -48,5 +48,5 @@ Across **60** randomly sampled single-definition symbols (`3–25` call sites) i
 
 1. **85.4% fewer raw file reads (`3.00` vs `20.57` `read_file` calls/repo) and 11.9% fewer inspected lines (`2,756` vs `3,130`):** Agents using `pyndex` navigate by symbol degree (`map`), exact line slices + 1-hop callers/callees (`read --neighbors`), and cycle-safe upstream blast radius (`impact`) instead of blind file-reading loops.
 2. **Massive context reduction on targeted symbol & blast-radius tasks:** On the 60-symbol suite, `pyndex` beats `±15`-line regex context by a median of **84.8%** (T1) and **99.0%** (T2) with **0 losses out of 60**, while recovering **78.4%** of depth-1 callers at **93.3%** precision.
-3. **Honest trade-offs on open-ended whole-repo audits:** In open-ended bug-hunting across entire large repos, the Pyndex agent made more CLI turns (`48.7` vs `28.4`) and emitted `+13.4%` more raw characters (`135.7k` vs `119.7k`)—mainly because the 300-line Sprint cap required cutting >60-line class outlining and `@overload` stub filtering, and dynamic calls (`.get()`, `.pop()`) fan out as `[candidate]`.
+3. **Honest trade-offs on open-ended whole-repo audits:** In open-ended bug-hunting across entire large repos, the Pyndex agent made more CLI turns (`48.7` vs `28.4`) and emitted `+13.4%` more raw characters (`135.7k` vs `119.7k`), mainly because the 300-line Sprint cap required cutting >60-line class outlining and `@overload` stub filtering, and dynamic calls (`.get()`, `.pop()`) fan out as `[candidate]`.
 4. **Zero-dependency portability:** Unlike multi-file or third-party AST/LSP servers, `pyndex.py` is **1 file, 296 counted lines, stdlib-only Python 3.10+**, ready to drop into any repo or MCP `2026-07-28` client.

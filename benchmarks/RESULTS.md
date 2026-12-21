@@ -38,34 +38,34 @@ Reference callers for T2 quality are enclosing functions of `ast.Call` sites fou
 ## Worst 3 Symbols per Repo (Lowest T2 Reduction vs B1)
 
 ### `requests`
-- `has_read` (3 sites): T2 **96.9%** (385 vs 12565 B1 chars), recall 100% (3 found vs 3 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `merge_setting` (8 sites): T2 **97.0%** (308 vs 10214 B1 chars), recall 100% (3 found vs 3 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `merge_cookies` (3 sites): T2 **97.3%** (314 vs 11565 B1 chars), recall 100% (2 found vs 2 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `has_read` (3 sites): T2 **96.9%** (385 vs 12565 B1 chars), recall 100% (3 found vs 3 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `merge_setting` (8 sites): T2 **97.0%** (308 vs 10214 B1 chars), recall 100% (3 found vs 3 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `merge_cookies` (3 sites): T2 **97.3%** (314 vs 11565 B1 chars), recall 100% (2 found vs 2 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ### `click`
-- `term_len` (13 sites): T2 **96.6%** (1109 vs 32888 B1 chars), recall 100% (6 found vs 6 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `strip_ansi` (5 sites): T2 **98.1%** (2003 vs 106561 B1 chars), recall 100% (5 found vs 5 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `HelpFormatter.section` (3 sites): T2 **98.1%** (371 vs 19868 B1 chars), recall 100% (3 found vs 3 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `term_len` (13 sites): T2 **96.6%** (1109 vs 32888 B1 chars), recall 100% (6 found vs 6 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `strip_ansi` (5 sites): T2 **98.1%** (2003 vs 106561 B1 chars), recall 100% (5 found vs 5 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `HelpFormatter.section` (3 sites): T2 **98.1%** (371 vs 19868 B1 chars), recall 100% (3 found vs 3 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ### `httpx`
-- `encode_content` (3 sites): T2 **96.8%** (287 vs 8913 B1 chars), recall 100% (2 found vs 2 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `map_httpcore_exceptions` (6 sites): T2 **97.6%** (1007 vs 41399 B1 chars), recall 100% (6 found vs 6 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `quote` (7 sites): T2 **98.2%** (274 vs 15122 B1 chars), recall 100% (2 found vs 2 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `encode_content` (3 sites): T2 **96.8%** (287 vs 8913 B1 chars), recall 100% (2 found vs 2 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `map_httpcore_exceptions` (6 sites): T2 **97.6%** (1007 vs 41399 B1 chars), recall 100% (6 found vs 6 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `quote` (7 sites): T2 **98.2%** (274 vs 15122 B1 chars), recall 100% (2 found vs 2 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ### `rich`
-- `LegacyWindowsTerm.move_cursor_to_column` (3 sites): T2 **97.3%** (184 vs 6906 B1 chars), recall 100% (1 found vs 1 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `Table.add_row.add_cell` (3 sites): T2 **97.5%** (687 vs 27888 B1 chars), recall 100% (1 found vs 1 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `ratio_resolve` (3 sites): T2 **98.3%** (283 vs 16526 B1 chars), recall 100% (1 found vs 1 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `LegacyWindowsTerm.move_cursor_to_column` (3 sites): T2 **97.3%** (184 vs 6906 B1 chars), recall 100% (1 found vs 1 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `Table.add_row.add_cell` (3 sites): T2 **97.5%** (687 vs 27888 B1 chars), recall 100% (1 found vs 1 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `ratio_resolve` (3 sites): T2 **98.3%** (283 vs 16526 B1 chars), recall 100% (1 found vs 1 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ### `pytest`
-- `call_and_report` (3 sites): T2 **96.7%** (174 vs 5256 B1 chars), recall 100% (1 found vs 1 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `get_lock_path` (4 sites): T2 **97.3%** (472 vs 17699 B1 chars), recall 100% (4 found vs 4 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `copymode` (3 sites): T2 **98.4%** (449 vs 28694 B1 chars), recall 50% (1 found vs 2 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `call_and_report` (3 sites): T2 **96.7%** (174 vs 5256 B1 chars), recall 100% (1 found vs 1 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `get_lock_path` (4 sites): T2 **97.3%** (472 vs 17699 B1 chars), recall 100% (4 found vs 4 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `copymode` (3 sites): T2 **98.4%** (449 vs 28694 B1 chars), recall 50% (1 found vs 2 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ### `flask`
-- `_CollectErrors.raise_any` (3 sites): T2 **97.7%** (703 vs 31155 B1 chars), recall 100% (3 found vs 3 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `Flask.ensure_sync` (14 sites): T2 **98.7%** (906 vs 69070 B1 chars), recall 91% (10 found vs 11 ref) — *few baseline grep hits so fixed pyndex header is larger*
-- `get_debug_flag` (4 sites): T2 **99.0%** (426 vs 43300 B1 chars), recall 100% (4 found vs 4 ref) — *few baseline grep hits so fixed pyndex header is larger*
+- `_CollectErrors.raise_any` (3 sites): T2 **97.7%** (703 vs 31155 B1 chars), recall 100% (3 found vs 3 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `Flask.ensure_sync` (14 sites): T2 **98.7%** (906 vs 69070 B1 chars), recall 91% (10 found vs 11 ref): *few baseline grep hits so fixed pyndex header is larger*
+- `get_debug_flag` (4 sites): T2 **99.0%** (426 vs 43300 B1 chars), recall 100% (4 found vs 4 ref): *few baseline grep hits so fixed pyndex header is larger*
 
 ## What This Does Not Measure
 

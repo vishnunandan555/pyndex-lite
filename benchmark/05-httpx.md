@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents mapped the full sync/async twin architecture (`_api.py`, `_client.py`, `_models.py`, `_content.py`, `_multipart.py`, `_decoders.py`, `_auth.py`, `_urls.py`, `_config.py`, `_transports/`). The Pyndex agent completed the entire analysis with **only 1 `read_file` call** (vs. **27** for the Standard agent) and reported that no fallback to grep or full-file reads was needed.
 
-### Test 2 — Bugs & Edge Cases Found (9 each)
+### Test 2: Bugs & Edge Cases Found (9 each)
 - **Shared findings (4):**
   1. `BaseClient._merge_url` corrupts URLs when `base_url` has a query string and drops fragments (`httpx/_client.py:391-411`).
   2. `Client.close`/`__exit__` and `AsyncClient.aclose`/`__aexit__` leak mounted transports on error (`httpx/_client.py:1263-1305, 1978-2019`).

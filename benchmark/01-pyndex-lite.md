@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents accurately mapped `main` → `run_mcp` / `run_query` → `sync_repo` → `extract_file` / `extract_imports` / `call_name` → `resolve_edges` → `query_map` / `query_read` / `query_impact`, including the 3-table SQLite schema and `exact`/`candidate`/`external` confidence rules.
 
-### Test 2 — Bugs & Edge Cases Found
+### Test 2: Bugs & Edge Cases Found
 Both agents independently uncovered the same core issues:
 1. Unclosed SQLite connection leak on corrupt `.pyndex.db` fallback (`sync_repo`, `pyndex.py:134-140`, triggering `ResourceWarning`).
 2. Unescaped SQL `LIKE` wildcards (`_`, `%`) in `resolve_symbol` (`pyndex.py:174-175`).

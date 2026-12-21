@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents accurately traced the full request lifecycle across `api.py`, `sessions.py`, `models.py`, `adapters.py`, `auth.py`, `cookies.py`, `utils.py`, and `structures.py`. The Pyndex agent needed only **2 `read_file` calls** (vs. **16** for the Standard agent).
 
-### Test 2 — Bugs & Edge Cases Found (10 each)
+### Test 2: Bugs & Edge Cases Found (10 each)
 - **Shared findings (5):**
   1. `allow_redirects=False` + `stream=True` eagerly consumes and closes redirect responses (`Session.send` → `resolve_redirects`).
   2. Unclosed `Response` on `TooManyRedirects` / read errors in `resolve_redirects` (`src/requests/sessions.py`).

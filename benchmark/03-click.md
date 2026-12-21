@@ -26,10 +26,10 @@
 
 ## Task Quality & Findings Comparison
 
-### Test 1 — Repo Analysis
+### Test 1: Repo Analysis
 Both agents mapped the full Click architecture (`core.py`, `decorators.py`, `types.py`, `exceptions.py`, `globals.py`, `formatting.py`, `termui.py`, `_termui_impl.py`, `shell_completion.py`, `testing.py`, `_compat.py`, `utils.py`) and traced `Command.main` → `make_context` → `_parse_args` → `handle_parse_result` → `Command.invoke`/`Group.invoke` → `Context.__exit__`.
 
-### Test 2 — Bugs & Edge Cases Found (Pyndex: 8, Standard: 6)
+### Test 2: Bugs & Edge Cases Found (Pyndex: 8, Standard: 6)
 - **Shared findings (3):**
   1. `_AtomicFile.close` ignores `delete=True`, overwriting the target file even on exception (`src/click/_compat.py:466-485`).
   2. `open_stream` leaks `fd` and temp file if `os.chmod` or `_wrap_io_open` raises (`src/click/_compat.py:435-452`).
