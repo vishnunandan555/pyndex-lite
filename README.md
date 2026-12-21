@@ -6,13 +6,16 @@
   <img src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+ stdlib only" />
   <img src="https://img.shields.io/badge/MCP-2026--07--28%20stdio-6f42c1?style=flat-square" alt="MCP 2026-07-28 stdio" />
   <img src="https://img.shields.io/badge/Tests-19%20passing-success?style=flat-square" alt="19 tests passing" />
+  <a href="https://youtu.be/xVy7hCUFfe4"><img src="https://img.shields.io/badge/Demo%20Video-YouTube-FF0000?style=flat-square&logo=youtube&logoColor=white" alt="Demo Video on YouTube" /></a>
 </p>
+
+![pyndex-lite: Give your agent the call graph](docs/pyndex-hero.jpg)
 
 **Code Olympics Winter Championship 2026 · Discipline: Sprint**  
 **A zero-dependency, single-file Python code graph and MCP (`2026-07-28`) stdio server built for AI coding agents.**  
 Powered strictly by Python's built-in `ast` and `sqlite3` (`297` counted lines under the 300-line Sprint cap), `pyndex.py` replaces blind text searches and 500-line file dumps with exact symbol slices, call graphs, and cycle-safe blast-radius queries.
 
-[What It Does](#what-it-does) · [Benchmarks](#real-benefits--measured-benchmarks) · [10-Second Quickstart](#try-it-in-10-seconds) · [Full Reference](DOCUMENTATION.md) · [MCP & CLI](#install--connect-via-mcp) · [Known Limits](#known-limits) · [AI Tool Usage](#ai-tool-usage)
+[Demo Video](https://youtu.be/xVy7hCUFfe4) · [What It Does](#what-it-does) · [Benchmarks](#real-benefits--measured-benchmarks) · [10-Second Quickstart](#try-it-in-10-seconds) · [Full Reference](DOCUMENTATION.md) · [MCP & CLI](#install--connect-via-mcp) · [Known Limits](#known-limits) · [AI Tool Usage Disclosure](#ai-tool-usage-disclosure)
 
 ---
 
@@ -203,6 +206,7 @@ python3 tests/benchmark_suite.py
 
 ---
 
-## AI Tool Usage
+## AI Tool Usage Disclosure
 
-Built by the author using Antigravity / Gemini coding assistance to draft implementations, generate the unit-test suite and benchmark harness (`tests/`), and format documentation; the author directed the architecture, Sprint line-budget trade-offs (`297 / 300`), and edge-confidence model, and verified all code and benchmark outputs.
+* **Tools used:** Antigravity coding agent (planning, writing `pyndex.py`, `tests/test_pyndex.py`, `tests/benchmark.py`, `tests/benchmark_suite.py`, `benchmark/` reports, `benchmarks/RESULTS.md`, `DOCUMENTATION.md`, and `README.md`; running the 7-repo live A/B benchmark study; and refactoring within the 300-line Sprint cap).
+* **Reviewed by the author:** Architecture decisions, edge-confidence semantics (`exact`/`candidate`/`external`), Sprint line-budget cuts (`297 / 300`), benchmark methodology and caveats, and all final code and test outputs.
