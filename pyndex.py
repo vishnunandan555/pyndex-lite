@@ -6,7 +6,7 @@ from __future__ import annotations
 import argparse, ast, hashlib, json, os, sqlite3, sys, tempfile
 from pathlib import Path
 
-SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "node_modules", "build", "dist"}
+SKIP_DIRS = {".git", ".bench", "__pycache__", ".venv", "venv", "node_modules", "build", "dist"}
 SCHEMA = (
     "CREATE TABLE IF NOT EXISTS files(path TEXT PRIMARY KEY,module TEXT,mtime_ns INT,size INT,status TEXT,"
     "imports TEXT);CREATE TABLE IF NOT EXISTS symbols(id INTEGER PRIMARY KEY,file TEXT REFERENCES files(path)"
@@ -22,8 +22,7 @@ def call_name(node: ast.AST) -> str:
         return node.id
     if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "super" and not node.args:
         return "__super__"
-    return (f"{pre}.{node.attr}" if (pre := call_name(node.value)) else node.attr) if isinstance(
-        node, ast.Attribute) else ""
+    return (f"{pre}.{node.attr}" if (pre := call_name(node.value)) else "") if isinstance(node, ast.Attribute) else ""
 
 
 def extract_imports(tree: ast.Module, module: str, is_init: bool) -> dict[str, str]:
@@ -135,10 +134,12 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
 def sync_repo(root: Path) -> sqlite3.Connection:
     """Incrementally sync the SQLite code graph with Python files on disk."""
     # Fall back to temp storage when targeting read-only directories.
+    conn = None
     try:
         conn = sqlite3.connect(root / ".pyndex.db")
         conn.executescript(SCHEMA)
     except sqlite3.DatabaseError:
+        conn and conn.close()
         conn = sqlite3.connect(Path(tempfile.gettempdir()) /
                                f"pyndex_{hashlib.sha1(str(root).encode()).hexdigest()[:12]}.db")
         conn.executescript(SCHEMA)
@@ -177,8 +178,8 @@ def resolve_symbol(conn: sqlite3.Connection, target: str) -> tuple[dict | None, 
     """Resolve a symbol by qualname, short name, or inherited Class.method."""
     if row := conn.execute("SELECT * FROM symbols WHERE qualname=?", (target,)).fetchone():
         return dict(row), None
-    rows = conn.execute("SELECT * FROM symbols WHERE name=? OR qualname LIKE ? ORDER BY file,start_line",
-                        (target, f"%.{target}")).fetchall()
+    rows = conn.execute("SELECT * FROM symbols WHERE name=? OR substr(qualname,-length(?))=? ORDER BY file,start_line",
+                        (target, f".{target}", f".{target}")).fetchall()
     if len(rows) == 1:
         return dict(rows[0]), None
     if not rows and "." in target:
@@ -231,12 +232,12 @@ def query_impact(conn: sqlite3.Connection, symbol: str, depth: int = 3) -> dict:
     # Track comma-delimited visited IDs so direct and mutual cycles terminate safely.
     rows = conn.execute(
         f"WITH RECURSIVE c(n,d,cf,vl,v) AS (SELECT e.src_id,1,e.confidence,e.line,','||?||','||e.src_id||',' FROM "
-        f"edges e WHERE e.dst_id=? UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR "
+        f"edges e WHERE e.dst_id=? AND ?>0 UNION ALL SELECT e.src_id,c.d+1,CASE WHEN c.cf='candidate' OR "
         f"e.confidence='candidate' THEN 'candidate' ELSE 'exact' END,e.line,c.v||e.src_id||',' FROM edges e JOIN c ON "
         f"e.dst_id=c.n WHERE c.d<? AND instr(c.v,','||e.src_id||',')=0) SELECT s.id,s.qualname,s.file,"
         f"s.start_line,MIN(c.d) AS depth,c.vl AS via_line,CASE WHEN MIN(CASE WHEN c.cf='exact' THEN 0 ELSE 1 END)=0 "
         f"THEN 'exact' ELSE 'candidate' END AS confidence FROM c JOIN symbols s ON s.id=c.n GROUP BY s.id ORDER BY "
-        f"depth,s.file,s.start_line", (sym["id"], sym["id"], depth)).fetchall()
+        f"depth,s.file,s.start_line", (sym["id"], sym["id"], depth, depth)).fetchall()
     return {"root": sym, "depth": depth, "impacted": [dict(r) for r in rows]}
 
 
@@ -273,7 +274,7 @@ def run_query(cmd: str, root: Path, opts: dict) -> tuple[dict, str]:
     try:
         data = (query_map(conn, opts.get("top")) if cmd == "map" else
                 query_read(conn, root, opts["symbol"], bool(opts.get("neighbors"))) if cmd == "read" else
-                query_impact(conn, opts["symbol"], int(opts.get("depth") or 3)))
+                query_impact(conn, opts["symbol"], 3 if opts.get("depth") is None else int(opts["depth"])))
         return data, format_output(cmd, data)
     finally:
         conn.close()
@@ -305,7 +306,7 @@ def run_mcp(root: Path) -> int:
         # Ignore JSON-RPC notifications (no "id") per protocol rules.
         if not isinstance(req, dict) or "id" not in req:
             continue
-        rid, method, params = req["id"], req.get("method"), req.get("params") or {}
+        rid, method, params = req["id"], req.get("method"), {} if req.get("params") is None else req["params"]
         if not isinstance(params, dict):
             reply(rid, err=(-32602, "Invalid params"))
         elif method == "initialize":
@@ -317,7 +318,7 @@ def run_mcp(root: Path) -> int:
                 if method == "server/discover" else {"tools": MCP_TOOLS})
             reply(rid, {"resultType": "complete", "ttlMs": 0, "cacheScope": "private", **ex})
         elif method == "tools/call":
-            name, args = params.get("name"), params.get("arguments") or {}
+            name, args = params.get("name"), {} if params.get("arguments") is None else params["arguments"]
             cmd = name[5:] if isinstance(name, str) and name.startswith("repo_") else ""
             if cmd not in {"map", "read", "impact"} or not isinstance(args, dict) or (
                     cmd in ("read", "impact") and not isinstance(args.get("symbol"), str)):

@@ -1,16 +1,18 @@
 # pyndex-lite
 
 <p align="left">
-  <img src="https://img.shields.io/badge/Sprint-296%20%2F%20300%20lines-brightgreen?style=flat-square" alt="Sprint 296/300 lines" />
+  <img src="https://img.shields.io/badge/Code%20Olympics-Discipline%3A%20Sprint-0969da?style=flat-square" alt="Discipline: Sprint" />
+  <img src="https://img.shields.io/badge/Sprint-297%20%2F%20300%20lines-brightgreen?style=flat-square" alt="Sprint 297/300 lines" />
   <img src="https://img.shields.io/badge/Python-3.10%2B%20stdlib%20only-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3.10+ stdlib only" />
   <img src="https://img.shields.io/badge/MCP-2026--07--28%20stdio-6f42c1?style=flat-square" alt="MCP 2026-07-28 stdio" />
-  <img src="https://img.shields.io/badge/Tests-18%20passing-success?style=flat-square" alt="18 tests passing" />
+  <img src="https://img.shields.io/badge/Tests-19%20passing-success?style=flat-square" alt="19 tests passing" />
 </p>
 
+**Code Olympics Winter Championship 2026 · Discipline: Sprint**  
 **A zero-dependency, single-file Python code graph and MCP (`2026-07-28`) stdio server built for AI coding agents.**  
-Powered strictly by Python's built-in `ast` and `sqlite3` (`296` counted lines under the Code Olympics Winter Championship 2026 Sprint cap), `pyndex.py` replaces blind text searches and 500-line file dumps with exact symbol slices, call graphs, and cycle-safe blast-radius queries.
+Powered strictly by Python's built-in `ast` and `sqlite3` (`297` counted lines under the 300-line Sprint cap), `pyndex.py` replaces blind text searches and 500-line file dumps with exact symbol slices, call graphs, and cycle-safe blast-radius queries.
 
-[What It Does](#what-it-does) · [Benchmarks](#real-benefits--measured-benchmarks) · [10-Second Quickstart](#try-it-in-10-seconds) · [MCP & CLI](#install--connect-via-mcp) · [Known Limits](#known-limits)
+[What It Does](#what-it-does) · [Benchmarks](#real-benefits--measured-benchmarks) · [10-Second Quickstart](#try-it-in-10-seconds) · [Full Reference](DOCUMENTATION.md) · [MCP & CLI](#install--connect-via-mcp) · [Known Limits](#known-limits) · [AI Tool Usage](#ai-tool-usage)
 
 ---
 
@@ -50,14 +52,14 @@ We evaluated `pyndex.py` across **7 repositories** using two complementary bench
 
 | Repo (Pinned Commit) | Files | LOC | Cold / Warm Index | `read --neighbors` vs B1 (med) | `impact --depth 2` vs B1 (med) | Losses vs B1 | Depth-1 Recall / Prec (All) |
 | :--- | ---: | ---: | :---: | :---: | :---: | :---: | :---: |
-| **`psf/requests`** (`76dfda3`) | 19 | 6,394 | `0.121s` / `0.053s` | **74.2%** | **98.5%** | `0/10` | `93.3%` / `100.0%` |
-| **`pallets/click`** (`656c391`) | 17 | 12,491 | `0.193s` / `0.090s` | **86.5%** | **98.3%** | `0/10` | `88.7%` / `100.0%` |
-| **`encode/httpx`** (`e347fb5`) | 23 | 8,827 | `0.172s` / `0.078s` | **86.0%** | **99.0%** | `0/10` | `82.0%` / `90.0%` |
-| **`Textualize/rich`** (`7d14833`) | 100 | 38,348 | `0.468s` / `0.195s` | **82.7%** | **99.5%** | `0/10` | `82.5%` / `90.0%` |
-| **`pytest-dev/pytest`** (`eb4ba9c`) | 78 | 40,189 | `1.117s` / `0.758s` | **87.5%** | **99.4%** | `0/10` | `47.9%` / `90.0%` *(hooks)* |
-| **`pallets/flask`** (`49943b5`) | 24 | 9,566 | `0.138s` / `0.056s` | **81.9%** | **99.3%** | `0/10` | `76.1%` / `90.0%` |
-| **`django/django`** (`75c3564`, stress) | 909 | 166,718 | `27.562s` / `25.993s` | n/a | n/a | n/a | n/a |
-| **Overall (60 symbols)** | **261** | **115,755** | **`0.12s–1.12s` cold** | **84.8%** *(98.6% vs B2)* | **99.0%** *(99.9% vs B2)* | **0/60 (0%)** | **78.4% / 93.3%** |
+| **`psf/requests`** (`76dfda3`) | 19 | 6,394 | `0.118s` / `0.050s` | **74.8%** | **98.5%** | `0/10` | `93.3%` / `100.0%` |
+| **`pallets/click`** (`656c391`) | 17 | 12,491 | `0.199s` / `0.082s` | **86.5%** | **98.3%** | `0/10` | `88.7%` / `100.0%` |
+| **`encode/httpx`** (`e347fb5`) | 23 | 8,827 | `0.168s` / `0.080s` | **86.0%** | **99.0%** | `0/10` | `82.0%` / `90.0%` |
+| **`Textualize/rich`** (`7d14833`) | 100 | 38,348 | `0.488s` / `0.200s` | **82.7%** | **99.5%** | `0/10` | `82.5%` / `90.0%` |
+| **`pytest-dev/pytest`** (`eb4ba9c`) | 78 | 40,189 | `1.147s` / `0.768s` | **87.7%** | **99.4%** | `0/10` | `47.9%` / `90.0%` *(hooks)* |
+| **`pallets/flask`** (`49943b5`) | 24 | 9,566 | `0.142s` / `0.061s` | **81.9%** | **99.3%** | `0/10` | `76.1%` / `90.0%` |
+| **`django/django`** (`75c3564`, stress) | 909 | 166,718 | `28.905s` / `26.929s` | n/a | n/a | n/a | n/a |
+| **Overall (60 symbols)** | **261** | **115,815** | **`0.12s-1.15s` cold** | **84.8%** *(98.6% vs B2)* | **99.0%** *(99.9% vs B2)* | **0/60 (0%)** | **78.4% / 93.3%** |
 
 ### Live 7-Repo Agent A/B Study ([benchmark/08-benchmark-recap.md](benchmark/08-benchmark-recap.md))
 
@@ -89,29 +91,29 @@ Real output on a clean clone:
 
 ```text
 pyndex.py (1 symbols)
-  L135-173 [func] sync_repo(root: Path) -> sqlite3.Connection (deg=42)
+  L134-174 [func] sync_repo(root: Path) -> sqlite3.Connection (deg=37)
 sprint_count.py (1 symbols)
-  L116-158 [func] main() (deg=50)
+  L116-158 [func] main() (deg=44)
 tests/benchmark_suite.py (1 symbols)
-  L268-406 [func] run_suite(include_optional: bool=True) -> None (deg=110)
+  L268-406 [func] run_suite(include_optional: bool=True) -> None (deg=105)
 tests/test_pyndex.py (1 symbols)
-  L362-440 [method] test_mcp_protocol_lifecycle_and_errors(self) -> None (deg=39)
+  L385-472 [method] test_mcp_protocol_lifecycle_and_errors(self) -> None (deg=39)
 
-Impact for pyndex.resolve_edges (pyndex.py:74) [depth<=2]:
-  - [exact] pyndex.sync_repo (pyndex.py:171)
-    - [exact] pyndex.run_query (pyndex.py:272)
+Impact for pyndex.resolve_edges (pyndex.py:73) [depth<=2]:
+  - [exact] pyndex.sync_repo (pyndex.py:172)
+    - [exact] pyndex.run_query (pyndex.py:273)
     - [exact] tests.test_pyndex.TestEdgeResolver._edges_for (tests/test_pyndex.py:99)
 ```
 
-`read resolve_edges --neighbors` prints lines `74-132` of `pyndex.py` plus:
+`read resolve_edges --neighbors` prints lines `73-131` of `pyndex.py` plus:
 
 ```text
 Callers (1):
-  <- pyndex.sync_repo (pyndex.py:171) [exact]
-Callees (15):
-  -> conn.execute (:77) [external]
+  <- pyndex.sync_repo (pyndex.py:172) [exact]
+Callees (13):
+  -> conn.execute (:76) [external]
   ...
-  -> pyndex.resolve_edges.resolve_one (pyndex.py:125) [exact]
+  -> pyndex.resolve_edges.resolve_one (pyndex.py:124) [exact]
   ...
 ```
 
@@ -142,7 +144,7 @@ Add `pyndex` to your agent's `mcp_config.json` using an **absolute** path to the
 
 ### CLI Reference
 
-Every query command auto-syncs `.pyndex.db` (or `/tmp/pyndex_<hash>.db` on read-only/corrupt-DB targets) and supports `--json`. Example commands on the pinned `psf/requests` checkout (`.bench/requests/src/requests`):
+Every query command auto-syncs `.pyndex.db` (or `/tmp/pyndex_<hash>.db` on read-only/corrupt-DB targets) and supports `--json`. The `.bench/requests/...` commands below assume you first ran `python3 tests/benchmark_suite.py --fetch` (`.bench/` is skipped automatically when running `map .`):
 
 ```bash
 # 1. Architectural skeleton ranked by graph degree
@@ -162,7 +164,7 @@ python3 pyndex.py mcp /abs/path/to/repo
 
 ## Design Decisions & Related Tools
 
-* **Single-File Core (`pyndex.py`):** Fits cleanly under the 300-line Sprint cap (`296 / 300` counted lines) with zero third-party dependencies.
+* **Single-File Core (`pyndex.py`):** Fits cleanly under the 300-line Sprint cap (`297 / 300` counted lines) with zero third-party dependencies.
 * **Lazy `(mtime_ns, size)` Auto-Sync:** Re-parses only modified or new `.py` files, prunes deleted files via `ON DELETE CASCADE`, and logs `SyntaxError`/`UnicodeDecodeError` per file without crashing.
 * **Honest Edge Confidence:**
   * `exact`: `self.`/`cls.`/`super().` across enclosing and inherited parent classes, enclosing scopes, explicit/relative imports (including 1-level re-exports) & aliases, or same-file definitions.
@@ -170,7 +172,7 @@ python3 pyndex.py mcp /abs/path/to/repo
   * `external`: not resolved to an indexed repo symbol (stdlib, third-party, builtins, or an unresolved repo call; `dst_id = NULL`).
 * **Cycle-Safe Recursive CTE:** `impact` tracks visited symbol IDs (`instr(v, ',' || src_id || ',') = 0`) so direct and mutual recursion always terminate cleanly.
 
-**Related tools:** Unlike multi-file or third-party-dependency graph tools (`graphlens-mcp`, `cgraphy`, and the *RepoGraph* paper), `pyndex-lite` is stdlib-only, one file, and 296 counted lines.
+**Related tools:** Unlike multi-file or third-party-dependency graph tools (`graphlens-mcp`, `cgraphy`, and the *RepoGraph* paper), `pyndex-lite` is stdlib-only, one file, and 297 counted lines.
 
 ---
 
@@ -180,7 +182,7 @@ python3 pyndex.py mcp /abs/path/to/repo
 # Verify <= 300 counted lines (0 external deps)
 python3 sprint_count.py
 
-# Run full test suite (18 tests: hostile inputs, cycles, re-exports, nested calls, src/ layout, super(), live MCP)
+# Run full test suite (19 tests: hostile inputs, cycles, re-exports, nested calls, src/ layout, super(), live MCP)
 python3 -m unittest discover -s tests -v
 
 # Fetch the 7 pinned benchmark repos into .bench/ and run the 60-symbol + Django suite
@@ -198,3 +200,9 @@ python3 tests/benchmark_suite.py
 * **Defs in `if`/`try` blocks not indexed:** Definitions nested inside module-level `if` or `try` blocks are not extracted.
 * **Module names are relative to the scanned directory:** A single leading `src/` path component is stripped automatically (`src/pkg/mod.py` → `pkg.mod`), but non-standard package roots should be scanned directly.
 * **Hidden `.pyndex.db` in scanned repo:** Scanning a writable repository creates a hidden `.pyndex.db` SQLite cache inside it (falling back to `/tmp/pyndex_<hash>.db` on read-only or corrupt-DB targets).
+
+---
+
+## AI Tool Usage
+
+Built by the author using Antigravity / Gemini coding assistance to draft implementations, generate the unit-test suite and benchmark harness (`tests/`), and format documentation; the author directed the architecture, Sprint line-budget trade-offs (`297 / 300`), and edge-confidence model, and verified all code and benchmark outputs.

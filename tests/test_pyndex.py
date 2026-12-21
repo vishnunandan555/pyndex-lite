@@ -296,13 +296,36 @@ class TestReadImpactDiffAndHostile(unittest.TestCase):
     def test_chained_call_does_not_crash_ast_extractor(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            (root / ".bench" / "ignored").mkdir(parents=True)
+            (root / ".bench" / "ignored" / "huge.py").write_text("def ignored():\n    pass\n", encoding="utf-8")
             (root / "chained.py").write_text(
-                "def get_loop():\n    return None\n\ndef schedule():\n    get_loop().call_soon()\n",
+                "def get_loop():\n    return None\n\ndef call_soon():\n    return None\n\n"
+                "def schedule():\n    get_loop().call_soon()\n",
                 encoding="utf-8",
             )
             code, out = run_cli("map", tmp, "--json")
             self.assertEqual(code, 0)
-            self.assertEqual(json.loads(out)["total_symbols"], 2)
+            self.assertEqual(json.loads(out)["total_symbols"], 3)
+
+            # Chained get_loop().call_soon() must NOT falsely match same-module call_soon as exact
+            code, out = run_cli("impact", "chained.call_soon", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["impacted"], [])
+
+    def test_like_wildcard_and_zero_depth(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "mod.py").write_text(
+                "def a_b():\n    return 1\n\ndef axb():\n    return a_b()\n",
+                encoding="utf-8",
+            )
+            code, out = run_cli("read", "a_b", "--dir", tmp, "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["symbol"]["qualname"], "mod.a_b")
+
+            code, out = run_cli("impact", "mod.a_b", "--dir", tmp, "--depth", "0", "--json")
+            self.assertEqual(code, 0)
+            self.assertEqual(json.loads(out)["impacted"], [])
 
 
 class TestMCPServer(unittest.TestCase):
@@ -398,11 +421,18 @@ class TestMCPServer(unittest.TestCase):
                     }),
                     "{bad json",
                     json.dumps({"jsonrpc": "2.0", "id": 6, "method": "unknown/method"}),
+                    json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/list", "params": []}),
+                    json.dumps({
+                        "jsonrpc": "2.0",
+                        "id": 8,
+                        "method": "tools/call",
+                        "params": {"name": "repo_map", "arguments": 0},
+                    }),
                 ]
                 out, err = proc.communicate("\n".join(requests) + "\n", timeout=5)
                 self.assertEqual(proc.returncode, 0, msg=err)
                 resps = [json.loads(line) for line in out.strip().splitlines()]
-                self.assertEqual(len(resps), 8)
+                self.assertEqual(len(resps), 10)
 
                 # 0. initialize
                 init = resps[0]["result"]
@@ -432,9 +462,11 @@ class TestMCPServer(unittest.TestCase):
                 self.assertTrue(resps[4]["result"]["isError"])
                 self.assertTrue(resps[5]["result"]["isError"])
 
-                # 6. Parse error -32700 & 7. Method not found -32601
+                # 6. Parse error -32700, 7. Method not found -32601, 8-9. Falsy non-dict params/args -32602
                 self.assertEqual(resps[6]["error"]["code"], -32700)
                 self.assertEqual(resps[7]["error"]["code"], -32601)
+                self.assertEqual(resps[8]["error"]["code"], -32602)
+                self.assertEqual(resps[9]["error"]["code"], -32602)
             finally:
                 proc.kill()
                 proc.wait()

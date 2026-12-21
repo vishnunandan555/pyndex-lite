@@ -6,7 +6,7 @@ Reference callers for T2 quality are enclosing functions of `ast.Call` sites fou
 ## Overall Summary
 
 - **Symbols tested:** 60 across 6 repositories (10 per repo, `random.Random(2026)`)
-- **T1 (`read --neighbors`) vs B1:** median **84.8%** (mean 77.3%, min 1.0%, max 97.4%) | losses vs B1: **0/60 (0.0%)**
+- **T1 (`read --neighbors`) vs B1:** median **84.8%** (mean 77.4%, min 1.0%, max 97.4%) | losses vs B1: **0/60 (0.0%)**
 - **T1 (`read --neighbors`) vs B2:** median **98.6%** (mean 96.9%, min 71.4%, max 99.8%)
 - **T2 (`impact --depth 2`) vs B1:** median **99.0%** (mean 98.7%, min 96.6%, max 99.9%) | losses vs B1: **0/60 (0.0%)**
 - **T2 (`impact --depth 2`) vs B2:** median **99.9%** (mean 99.9%, min 99.7%, max 100.0%)
@@ -16,24 +16,24 @@ Reference callers for T2 quality are enclosing functions of `ast.Call` sites fou
 
 | Repo | Role | Package | Files | LOC | Cold Index (s) | Warm Query (s) |
 | :--- | :--- | :--- | ---: | ---: | ---: | ---: |
-| `requests` (`76dfda3`) | main | `src/requests` | 19 | 6,394 | 0.121s | 0.053s |
-| `click` (`656c391`) | main | `src/click` | 17 | 12,491 | 0.193s | 0.090s |
-| `httpx` (`e347fb5`) | main | `httpx` | 23 | 8,827 | 0.172s | 0.078s |
-| `rich` (`7d14833`) | main | `rich` | 100 | 38,348 | 0.468s | 0.195s |
-| `pytest` (`eb4ba9c`) | main | `src/_pytest` | 78 | 40,189 | 1.117s | 0.758s |
-| `flask` (`49943b5`) | optional | `src/flask` | 24 | 9,566 | 0.138s | 0.056s |
-| `django` (`75c3564`) | stress | `django` | 909 | 166,718 | 27.562s | 25.993s |
+| `requests` (`76dfda3`) | main | `src/requests` | 19 | 6,394 | 0.118s | 0.050s |
+| `click` (`656c391`) | main | `src/click` | 17 | 12,491 | 0.199s | 0.082s |
+| `httpx` (`e347fb5`) | main | `httpx` | 23 | 8,827 | 0.168s | 0.080s |
+| `rich` (`7d14833`) | main | `rich` | 100 | 38,348 | 0.488s | 0.200s |
+| `pytest` (`eb4ba9c`) | main | `src/_pytest` | 78 | 40,189 | 1.147s | 0.768s |
+| `flask` (`49943b5`) | optional | `src/flask` | 24 | 9,566 | 0.142s | 0.061s |
+| `django` (`75c3564`) | stress | `django` | 909 | 166,718 | 28.905s | 26.929s |
 
 ## Per-Repository Results (T1, T2, T3 & Quality)
 
 | Repo | T1 vs B1 (med / mean / min / max) | T1 Losses | T2 vs B1 (med / mean / min / max) | T2 Losses | T3 `map` vs Defs | Recall | Prec (All) | Prec (`[exact]`) |
 | :--- | :--- | :---: | :--- | :---: | :---: | :---: | :---: | :---: |
-| `requests` | 74.2% / 73.2% / 48.0% / 93.6% | 0/10 | 98.5% / 98.2% / 96.9% / 99.9% | 0/10 | 27.4% (4134 vs 5698) | 93.3% | 100.0% | 100.0% |
-| `click` | 86.5% / 84.3% / 70.9% / 94.5% | 0/10 | 98.3% / 98.5% / 96.6% / 99.8% | 0/10 | 53.8% (4362 vs 9446) | 88.7% | 100.0% | 60.0% |
-| `httpx` | 86.0% / 76.0% / 23.5% / 96.4% | 0/10 | 99.0% / 98.7% / 96.8% / 99.9% | 0/10 | 36.4% (3823 vs 6013) | 82.0% | 90.0% | 90.0% |
+| `requests` | 74.8% / 73.4% / 48.0% / 93.6% | 0/10 | 98.5% / 98.2% / 96.9% / 99.9% | 0/10 | 27.4% (4134 vs 5698) | 93.3% | 100.0% | 100.0% |
+| `click` | 86.5% / 84.3% / 70.9% / 94.5% | 0/10 | 98.3% / 98.5% / 96.6% / 99.8% | 0/10 | 53.7% (4374 vs 9446) | 88.7% | 100.0% | 60.0% |
+| `httpx` | 86.0% / 76.1% / 23.5% / 96.4% | 0/10 | 99.0% / 98.7% / 96.8% / 99.9% | 0/10 | 36.4% (3823 vs 6013) | 82.0% | 90.0% | 90.0% |
 | `rich` | 82.7% / 74.9% / 6.9% / 97.4% | 0/10 | 99.5% / 99.0% / 97.3% / 99.8% | 0/10 | 53.8% (4902 vs 10618) | 82.5% | 90.0% | 50.0% |
-| `pytest` | 87.5% / 75.8% / 1.0% / 96.9% | 0/10 | 99.4% / 98.9% / 96.7% / 99.9% | 0/10 | 91.6% (3233 vs 38691) | 47.9% | 90.0% | 80.0% |
-| `flask` | 81.9% / 79.6% / 55.7% / 94.3% | 0/10 | 99.3% / 99.1% / 97.7% / 99.8% | 0/10 | 34.2% (3310 vs 5031) | 76.1% | 90.0% | 50.0% |
+| `pytest` | 87.7% / 75.8% / 1.0% / 97.2% | 0/10 | 99.4% / 98.9% / 96.7% / 99.9% | 0/10 | 91.6% (3233 vs 38691) | 47.9% | 90.0% | 80.0% |
+| `flask` | 81.9% / 79.6% / 55.7% / 94.3% | 0/10 | 99.3% / 99.1% / 97.7% / 99.8% | 0/10 | 37.5% (3145 vs 5031) | 76.1% | 90.0% | 50.0% |
 
 ## Worst 3 Symbols per Repo (Lowest T2 Reduction vs B1)
 
