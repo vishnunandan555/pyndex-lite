@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 245" width="920" height="245" role="img" aria-label="pyndex-lite benchmark highlights">
+  <rect width="920" height="245" rx="14" fill="#0d1117" stroke="#30363d" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, -apple-system, sans-serif" font-size="16" font-weight="700">Measured Benchmark Highlights (60 Symbols Across 6 Repos + 7-Repo Agent A/B)</text>
+
+  <!-- Row 1 -->
+  <text x="28" y="76" fill="#c9d1d9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">impact --depth 2 vs ±15-line grep</text>
+  <text x="28" y="93" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">60 symbols · 0/60 losses (median)</text>
+  <rect x="330" y="64" width="440" height="26" rx="6" fill="#21262d"/>
+  <rect x="330" y="64" width="435.6" height="26" rx="6" fill="#2ea043"/>
+  <text x="784" y="82" fill="#3fb950" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">99.0% fewer chars</text>
+
+  <!-- Row 2 -->
+  <text x="28" y="124" fill="#c9d1d9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">read --neighbors vs ±15-line grep</text>
+  <text x="28" y="141" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">60 symbols · 0/60 losses (median)</text>
+  <rect x="330" y="112" width="440" height="26" rx="6" fill="#21262d"/>
+  <rect x="330" y="112" width="373.1" height="26" rx="6" fill="#3fb950"/>
+  <text x="784" y="130" fill="#3fb950" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">84.8% fewer chars</text>
+
+  <!-- Row 3 -->
+  <text x="28" y="172" fill="#c9d1d9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">Live Agent raw read_file calls</text>
+  <text x="28" y="189" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">7-repo A/B avg: 3.00 vs 20.57 calls</text>
+  <rect x="330" y="160" width="440" height="26" rx="6" fill="#21262d"/>
+  <rect x="330" y="160" width="375.8" height="26" rx="6" fill="#58a6ff"/>
+  <text x="784" y="178" fill="#58a6ff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">85.4% fewer reads</text>
+
+  <!-- Row 4 -->
+  <text x="28" y="218" fill="#c9d1d9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="600">Depth-1 caller accuracy (AST proxy)</text>
+  <rect x="330" y="202" width="440" height="24" rx="6" fill="#21262d"/>
+  <rect x="330" y="202" width="410.5" height="24" rx="6" fill="#a371f7"/>
+  <text x="784" y="219" fill="#d2a8ff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="700">93.3% prec · 78.4% rec</text>
+</svg>

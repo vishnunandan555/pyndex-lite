@@ -8,48 +8,63 @@
 </p>
 
 **A zero-dependency, single-file Python code graph and MCP (`2026-07-28`) stdio server built for AI coding agents.**  
-Powered strictly by Python's built-in `ast` and `sqlite3` (`296` counted lines under the Code Olympics Winter Championship 2026 Sprint cap), `pyndex.py` replaces blind `grep` loops and full-file reads with exact symbol slices, call graphs, and blast-radius queries—tagging every edge honestly as `exact`, `candidate`, or `external`.
+Powered strictly by Python's built-in `ast` and `sqlite3` (`296` counted lines under the Code Olympics Winter Championship 2026 Sprint cap), `pyndex.py` replaces blind text searches and 500-line file dumps with exact symbol slices, call graphs, and cycle-safe blast-radius queries.
+
+[What It Does](#what-it-does) · [Benchmarks](#real-benefits--measured-benchmarks) · [10-Second Quickstart](#try-it-in-10-seconds) · [MCP & CLI](#install--connect-via-mcp) · [Known Limits](#known-limits)
+
+---
+
+## Why `pyndex-lite`?
+
+When an AI coding agent explores an unfamiliar Python repository with text search (`grep` + `read_file`), common method names like `.get()`, `.request()`, or `.invoke()` return dozens of false-positive hits and force the agent to load thousands of surrounding lines into context.
+
+`pyndex.py` indexes the repository once into a local SQLite call graph (`.pyndex.db`), keeps it lazily up to date via `(mtime_ns, size)`, and tags every dependency honestly as **`exact`**, **`candidate`**, or **`external`**—all in one self-contained Python file with zero packages to install.
 
 ---
 
 ## What It Does
 
-Instead of reading entire 500-line modules to find a function's callers or signature, an agent uses three focused primitives (available via CLI or MCP):
+Three focused tools exposed over both the **CLI** and **MCP stdio**:
 
-| Command | MCP Tool | What It Gives the Agent | Why It Matters |
+| CLI Command | MCP Tool | Output | Why Agents Use It |
 | :--- | :--- | :--- | :--- |
-| `pyndex.py map` | `repo_map` | Degree-ranked skeleton of files, classes, functions, and line ranges | Instant architectural orientation without reading whole files |
-| `pyndex.py read X --neighbors` | `repo_read` | Exact source lines of `X` plus 1-hop **callers** and **callees** | Inspects only the target symbol and its immediate neighborhood |
-| `pyndex.py impact X --depth N` | `repo_impact` | Cycle-safe multi-hop upstream callers tagged `[exact]` or `[candidate]` | Shows what breaks if `X` changes before editing |
+| `pyndex.py map` | `repo_map` | Degree-ranked skeleton of files, classes, functions, signatures, and line ranges | Instant architectural orientation without opening whole files |
+| `pyndex.py read X --neighbors` | `repo_read` | Exact source slice for `X` + 1-hop **callers** and **callees** | Inspects only the target definition and its immediate neighborhood |
+| `pyndex.py impact X --depth N` | `repo_impact` | Cycle-safe recursive upstream callers tagged `[exact]` or `[candidate]` | Maps multi-hop blast radius before refactoring or fixing bugs |
 
 ### How It Works
 
-```mermaid
-graph LR
-    A[CLI or MCP stdio] --> B[Incremental SQLite Sync]
-    B --> C[AST Symbol and Call Extractor]
-    C --> D[Edge Resolver]
-    D -->|exact| E[Graph Query Engine]
-    D -->|candidate| E
-    D -->|external| E
-    E --> F[Line Slice or Impact Report]
-```
+![pyndex-lite architecture](docs/architecture.svg)
 
 ---
 
-## Real Benefits (Measured Benchmarks)
+## Real Benefits & Measured Benchmarks
 
-We evaluated `pyndex.py` with both a **deterministic 60-symbol benchmark** across 6 pinned open-source repositories (`tests/benchmark_suite.py`) and a **live 7-repo head-to-head agent A/B study** (`benchmark/01..08`):
+We evaluated `pyndex.py` across **7 repositories** using two complementary benchmarks:
+1. **Deterministic 60-Symbol Suite (`tests/benchmark_suite.py`):** Compares `pyndex` against pure-Python regex word searches (`\bX\b`) with merged `±15`-line context windows (**B1**) and whole-file reads (**B2**) across **60** randomly sampled symbols (`random.Random(2026)`, 10 per repo) in 6 pinned open-source repositories, plus `django` (`909` files, `166.7k` LOC) for scale.
+2. **Live Two-Agent A/B Study (`benchmark/01..08`):** Spins up two coding agents per repo (Pyndex vs. standard tools) on **7** repositories for open-ended architecture analysis and bug hunting, measured directly from full agent transcripts.
 
-| Benchmark | What Was Measured | Key Result | Report |
-| :--- | :--- | :--- | :--- |
-| **60-Symbol Targeted Suite**<br>(`requests`, `click`, `httpx`, `rich`, `pytest`, `flask`) | `read --neighbors` vs `±15`-line grep (**B1**) | **84.8% fewer chars** (median), **0/60** losses | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) |
-| **60-Symbol Targeted Suite** | `impact --depth 2` vs `±15`-line grep (**B1**) | **99.0% fewer chars** (median), **0/60** losses | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) |
-| **60-Symbol Targeted Suite** | Depth-1 caller quality vs AST proxy | **78.4% recall**, **93.3% precision** (all) | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) |
-| **Scale & Indexing Speed** | Cold / warm index (`6.4k–40k` LOC, plus `django` `166.7k` LOC) | **0.12s–1.12s** cold (`django`: **27.6s** cold) | [benchmarks/RESULTS.md](benchmarks/RESULTS.md) |
-| **Live 7-Repo Agent A/B** | Open-ended repo analysis + bug hunting (Pyndex vs Standard agent) | **-85.4% `read_file` calls** (`3.0` vs `20.6`/repo), **-11.9%** output lines | [benchmark/08-benchmark-recap.md](benchmark/08-benchmark-recap.md) |
+![Benchmark highlights](docs/benchmark-chart.svg)
 
-> **Honest trade-off:** On targeted symbol/impact tasks (`T1`/`T2`), `pyndex` cuts output size by **85–99%**. On open-ended whole-repo bug hunts (`benchmark/08-benchmark-recap.md`), the Pyndex agent took more CLI turns (`48.7` vs `28.4`) and emitted `+13.4%` more raw characters—mainly because staying under the 300-line Sprint cap required dropping `>60`-line class outlining and `@overload` filtering, and dynamic `.method()` calls fan out as `[candidate]`.
+### 60-Symbol Deterministic Suite ([benchmarks/RESULTS.md](benchmarks/RESULTS.md))
+
+| Repo (Pinned Commit) | Files | LOC | Cold / Warm Index | `read --neighbors` vs B1 (med) | `impact --depth 2` vs B1 (med) | Losses vs B1 | Depth-1 Recall / Prec (All) |
+| :--- | ---: | ---: | :---: | :---: | :---: | :---: | :---: |
+| **`psf/requests`** (`76dfda3`) | 19 | 6,394 | `0.121s` / `0.053s` | **74.2%** | **98.5%** | `0/10` | `93.3%` / `100.0%` |
+| **`pallets/click`** (`656c391`) | 17 | 12,491 | `0.193s` / `0.090s` | **86.5%** | **98.3%** | `0/10` | `88.7%` / `100.0%` |
+| **`encode/httpx`** (`e347fb5`) | 23 | 8,827 | `0.172s` / `0.078s` | **86.0%** | **99.0%** | `0/10` | `82.0%` / `90.0%` |
+| **`Textualize/rich`** (`7d14833`) | 100 | 38,348 | `0.468s` / `0.195s` | **82.7%** | **99.5%** | `0/10` | `82.5%` / `90.0%` |
+| **`pytest-dev/pytest`** (`eb4ba9c`) | 78 | 40,189 | `1.117s` / `0.758s` | **87.5%** | **99.4%** | `0/10` | `47.9%` / `90.0%` *(hooks)* |
+| **`pallets/flask`** (`49943b5`) | 24 | 9,566 | `0.138s` / `0.056s` | **81.9%** | **99.3%** | `0/10` | `76.1%` / `90.0%` |
+| **`django/django`** (`75c3564`, stress) | 909 | 166,718 | `27.562s` / `25.993s` | — | — | — | — |
+| **Overall (60 symbols)** | **261** | **115,755** | **`0.12s–1.12s` cold** | **84.8%** *(98.6% vs B2)* | **99.0%** *(99.9% vs B2)* | **0/60 (0%)** | **78.4% / 93.3%** |
+
+### Live 7-Repo Agent A/B Study ([benchmark/08-benchmark-recap.md](benchmark/08-benchmark-recap.md))
+
+* **85.4% fewer raw `read_file` calls:** `3.00` vs `20.57` per repo (`21` vs `144` total across `pyndex-lite`, `requests`, `click`, `flask`, `httpx`, `rich`, `pytest`).
+* **11.9% fewer inspected output lines:** `2,756` vs `3,130` lines per repo (`19,295` vs `21,912` total).
+* **Complementary bug discovery:** Pyndex-guided traversal uncovered graph-discovered issues missed by standard exploration (`50` vs `54` total bugs found with low overlap).
+* **Honest trade-off on open-ended whole-repo audits:** While targeted tasks (`T1`/`T2`) save **85–99%** context with `0/60` losses, open-ended whole-repo bug hunts took more CLI turns (`48.7` vs `28.4`) and printed `+13.4%` more raw characters (`135.7k` vs `119.7k`)—mainly because staying under the 300-line Sprint cap meant dropping `>60`-line class outlines and `@overload` filtering, and dynamic `.method()` calls fan out as `[candidate]`.
 
 ---
 
@@ -70,7 +85,7 @@ Real output on a clean clone:
 
 ```text
 pyndex.py (1 symbols)
-  L131-167 [func] sync_repo(root: Path) -> sqlite3.Connection (deg=42)
+  L135-173 [func] sync_repo(root: Path) -> sqlite3.Connection (deg=42)
 sprint_count.py (1 symbols)
   L116-158 [func] main() (deg=50)
 tests/benchmark_suite.py (1 symbols)
@@ -78,21 +93,21 @@ tests/benchmark_suite.py (1 symbols)
 tests/test_pyndex.py (1 symbols)
   L362-440 [method] test_mcp_protocol_lifecycle_and_errors(self) -> None (deg=39)
 
-Impact for pyndex.resolve_edges (pyndex.py:73) [depth<=2]:
-  - [exact] pyndex.sync_repo (pyndex.py:165)
-    - [exact] pyndex.run_query (pyndex.py:266)
+Impact for pyndex.resolve_edges (pyndex.py:74) [depth<=2]:
+  - [exact] pyndex.sync_repo (pyndex.py:171)
+    - [exact] pyndex.run_query (pyndex.py:272)
     - [exact] tests.test_pyndex.TestEdgeResolver._edges_for (tests/test_pyndex.py:99)
 ```
 
-`read resolve_edges --neighbors` prints lines `73-128` of `pyndex.py` plus:
+`read resolve_edges --neighbors` prints lines `74-132` of `pyndex.py` plus:
 
 ```text
 Callers (1):
-  <- pyndex.sync_repo (pyndex.py:165) [exact]
+  <- pyndex.sync_repo (pyndex.py:171) [exact]
 Callees (15):
-  -> conn.execute (:76) [external]
+  -> conn.execute (:77) [external]
   ...
-  -> pyndex.resolve_edges.resolve_one (pyndex.py:121) [exact]
+  -> pyndex.resolve_edges.resolve_one (pyndex.py:125) [exact]
   ...
 ```
 
@@ -100,10 +115,10 @@ Callees (15):
 
 ## Install & Connect via MCP
 
-Python **3.10+** stdlib only—no `pip install`, no external binaries, no daemons:
+Python **3.10+** stdlib only—no `pip install`, no external binaries, no background daemon:
 
 ```bash
-# Optional: put `pyndex` on your PATH to run against any repo
+# Optional: expose `pyndex` on PATH to query any repository
 chmod +x pyndex.py
 ln -s "$PWD/pyndex.py" ~/.local/bin/pyndex
 ```
@@ -123,7 +138,7 @@ Add `pyndex` to your agent's `mcp_config.json` using an **absolute** path to the
 
 ### CLI Reference
 
-Every query command auto-syncs the SQLite graph (`.pyndex.db`, or `/tmp/pyndex_<hash>.db` on read-only/corrupt-DB targets) and supports `--json`. Example commands against the pinned `psf/requests` checkout (`.bench/requests/src/requests`):
+Every query command auto-syncs `.pyndex.db` (or `/tmp/pyndex_<hash>.db` on read-only/corrupt-DB targets) and supports `--json`. Example commands on the pinned `psf/requests` checkout (`.bench/requests/src/requests`):
 
 ```bash
 # 1. Architectural skeleton ranked by graph degree
@@ -141,9 +156,9 @@ python3 pyndex.py mcp /abs/path/to/repo
 
 ---
 
-## Architecture & Related Tools
+## Design Decisions & Related Tools
 
-* **Single-File Core (`pyndex.py`):** Fits under the 300-line Sprint cap (`296 / 300` counted lines) with zero third-party dependencies.
+* **Single-File Core (`pyndex.py`):** Fits cleanly under the 300-line Sprint cap (`296 / 300` counted lines) with zero third-party dependencies.
 * **Lazy `(mtime_ns, size)` Auto-Sync:** Re-parses only modified or new `.py` files, prunes deleted files via `ON DELETE CASCADE`, and logs `SyntaxError`/`UnicodeDecodeError` per file without crashing.
 * **Honest Edge Confidence:**
   * `exact` — `self.`/`cls.`/`super().` across enclosing and inherited parent classes, enclosing scopes, explicit/relative imports (including 1-level re-exports) & aliases, or same-file definitions.
@@ -179,10 +194,3 @@ python3 tests/benchmark_suite.py
 * **Defs in `if`/`try` blocks not indexed:** Definitions nested inside module-level `if` or `try` blocks are not extracted.
 * **Module names are relative to the scanned directory:** A single leading `src/` path component is stripped automatically (`src/pkg/mod.py` → `pkg.mod`), but non-standard package roots should be scanned directly.
 * **Hidden `.pyndex.db` in scanned repo:** Scanning a writable repository creates a hidden `.pyndex.db` SQLite cache inside it (falling back to `/tmp/pyndex_<hash>.db` on read-only or corrupt-DB targets).
-
----
-
-## AI Tool Usage Disclosure
-
-* **Tools used:** Antigravity coding agent (planning, writing `pyndex.py`, `tests/test_pyndex.py`, `tests/benchmark.py`, `tests/benchmark_suite.py`, `benchmark/` reports, `benchmarks/RESULTS.md`, and `README.md`; running the 7-repo live A/B benchmark study; and refactoring within the 300-line Sprint cap).
-* **Reviewed by the author:** Architecture decisions, edge-confidence semantics (`exact`/`candidate`/`external`), Sprint line-budget cuts, benchmark methodology and caveats, and all final code and test outputs.

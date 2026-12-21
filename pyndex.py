@@ -63,6 +63,7 @@ def extract_file(path: Path, module: str, is_init: bool) -> tuple[str, list[tupl
                 symbols.append((qual, stmt.name, kind, sig, "", stmt.lineno, stmt.end_lineno or stmt.lineno))
                 visit(stmt.body, [*scope, stmt.name], is_cls, None if is_cls else qual)
             elif owner:
+                # Only calls inside def/async def bodies have an owning symbol for call-graph edges.
                 edges.extend((owner, tgt, "calls", n.lineno)
                              for n in ast.walk(stmt) if isinstance(n, ast.Call) and (tgt := call_name(n.func)))
 
@@ -87,6 +88,7 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
         src_file, src_qual, src_kind = info[src_id]
         mod, imports = file_meta[src_file]
         if kind == "calls" and "method" in src_kind and dst.startswith(("self.", "cls.", "__super__.")):
+            # Restrict BFS to direct unchained attributes on self/cls/super() for high-precision edges.
             prefix, attr = dst.split(".", 1)
             cls_id = by_qual.get(src_qual.rsplit(".", 1)[0], -1)
             queue = (list(parents.get(cls_id, [])) if prefix == "__super__" else [cls_id]) if "." not in attr else []
@@ -98,12 +100,14 @@ def resolve_edges(conn: sqlite3.Connection) -> None:
                         return [by_qual[parent_meth]], "exact"
                     queue.extend(parents.get(pid, []))
             return [], "external"
+        # Check enclosing scopes (innermost first) before file-level imports to respect shadowing.
         for i in range(len(parts := src_qual.split(".")), 0, -1):
             if (cand := ".".join(parts[:i]) + "." + dst) in by_qual:
                 return [by_qual[cand]], "exact"
         head, *rest = dst.split(".", 1)
         if head in imports:
             full = imports[head] + (f".{rest[0]}" if rest else "")
+            # Follow one hop of barrel re-exports (e.g. pkg/__init__.py -> submodule) if missing locally.
             if full not in by_qual and "." in full and (m := full.rsplit(".", 1))[0] in mod_imports:
                 full = mod_imports[m[0]].get(m[1], full)
             return ([by_qual[full]], "exact") if full in by_qual else ([], "external")
@@ -145,6 +149,7 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     for dp, dns, fns in os.walk(root):
         dns[:] = sorted(d for d in dns if d not in SKIP_DIRS)
         for fn in sorted(fns):
+            # Skip symlinks to prevent directory loops and accidental indexing outside the repo root.
             if fn.endswith(".py") and not (full := Path(dp) / fn).is_symlink():
                 disk[full.relative_to(root).as_posix()] = (full.stat().st_mtime_ns, full.stat().st_size)
 
@@ -152,6 +157,7 @@ def sync_repo(root: Path) -> sqlite3.Connection:
     if deleted := set(db_files) - set(disk):
         conn.executemany("DELETE FROM files WHERE path=?", [(p,) for p in deleted])
     for rel in (dirty := [p for p, meta in disk.items() if db_files.get(p) != meta]):
+        # Strip a single leading src/ folder so src-layout packages match standard import paths.
         p = p[1:] if len(p := Path(rel).with_suffix("").parts) > 1 and p[0] == "src" else p
         mod = ".".join(p[:-1] if p and p[-1] == "__init__" else p)
         status, syms, raw_edges, imports = extract_file(root / rel, mod, Path(rel).name == "__init__.py")
@@ -296,6 +302,7 @@ def run_mcp(root: Path) -> int:
         except json.JSONDecodeError:
             reply(None, err=(-32700, "Parse error"))
             continue
+        # Ignore JSON-RPC notifications (no "id") per protocol rules.
         if not isinstance(req, dict) or "id" not in req:
             continue
         rid, method, params = req["id"], req.get("method"), req.get("params") or {}
@@ -321,6 +328,7 @@ def run_mcp(root: Path) -> int:
                     reply(rid, {"resultType": "complete", "content": [{"type": "text", "text": text}],
                                 **({"isError": True} if "error" in data else {"structuredContent": data})})
                 except Exception as exc:
+                    # Surface query/argument errors via MCP isError instead of crashing the stdio server.
                     reply(rid, {"resultType": "complete", "isError": True,
                                 "content": [{"type": "text", "text": str(exc)}]})
         else:
